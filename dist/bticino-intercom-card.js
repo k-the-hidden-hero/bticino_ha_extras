@@ -593,6 +593,9 @@ var CALL_NOTICES = {
   mic_insecure: "Microphone requires HTTPS. Access HA via https:// to use two-way audio.",
   mic_denied: "Microphone access was denied."
 };
+var POSTER_SIGN_EXPIRES = 300;
+var POSTER_REFRESH_MS = 240 * 1e3;
+var POSTER_RETRY_MS = 30 * 1e3;
 var ICON_PHONE = '<svg viewBox="0 0 24 24"><path d="M6.62,10.79C8.06,13.62 10.38,15.94 13.21,17.38L15.41,15.18C15.69,14.9 16.08,14.82 16.43,14.93C17.55,15.3 18.75,15.5 20,15.5A1,1 0 0,1 21,16.5V20A1,1 0 0,1 20,21A17,17 0 0,1 3,4A1,1 0 0,1 4,3H7.5A1,1 0 0,1 8.5,4C8.5,5.25 8.7,6.45 9.07,7.57C9.18,7.92 9.1,8.31 8.82,8.59L6.62,10.79Z"/></svg>';
 var ICON_HANGUP = '<svg viewBox="0 0 24 24" style="transform:rotate(135deg)"><path d="M6.62,10.79C8.06,13.62 10.38,15.94 13.21,17.38L15.41,15.18C15.69,14.9 16.08,14.82 16.43,14.93C17.55,15.3 18.75,15.5 20,15.5A1,1 0 0,1 21,16.5V20A1,1 0 0,1 20,21A17,17 0 0,1 3,4A1,1 0 0,1 4,3H7.5A1,1 0 0,1 8.5,4C8.5,5.25 8.7,6.45 9.07,7.57C9.18,7.92 9.1,8.31 8.82,8.59L6.62,10.79Z"/></svg>';
 var CARD_STYLES = `
@@ -1133,6 +1136,9 @@ var BticinoIntercomCard = class extends HTMLElement {
     this._answeredRingSessionId = null;
     this._savedActionBarHTML = null;
     this._missedCallTimer = null;
+    this._posters = /* @__PURE__ */ new Map();
+    this._posterFailures = /* @__PURE__ */ new Map();
+    this._posterLoading = false;
     this._lang = "en";
     this._callTarget = "external";
   }
@@ -1507,16 +1513,48 @@ var BticinoIntercomCard = class extends HTMLElement {
     }
     this._loadPosterBackground();
   }
+  /**
+   * Runs on every hass update, so it signs a new path only when the poster it
+   * has is missing, out of date or about to expire, and one at a time.
+   */
   _loadPosterBackground() {
     const videoArea = this.shadowRoot?.getElementById("video-area");
-    if (!videoArea || !this._hass || !this._activeIntercom?.camera) return;
-    this._hass.callWS({ type: "auth/sign_path", path: `/api/camera_proxy/${this._activeIntercom.camera}`, expires: 300 }).then(({ path }) => {
-      videoArea.style.backgroundImage = `url(${path})`;
-      videoArea.style.backgroundSize = "contain";
-      videoArea.style.backgroundPosition = "center";
-      videoArea.style.backgroundRepeat = "no-repeat";
-    }).catch(() => {
-    });
+    const camera = this._activeIntercom?.camera;
+    if (!videoArea || !this._hass || !camera) return;
+    const shown = this._posters.get(camera);
+    if (shown && !videoArea.style.backgroundImage) this._drawPoster(videoArea, shown.path);
+    if (this._posterLoading) return;
+    if (shown && this._playing) return;
+    const picture = this._hass.states?.[camera]?.attributes?.entity_picture ?? null;
+    const now = Date.now();
+    if (shown && shown.picture === picture && now - shown.at < POSTER_REFRESH_MS) return;
+    const failed = this._posterFailures.get(camera);
+    if (failed && failed.picture === picture && now - failed.at < POSTER_RETRY_MS) return;
+    this._posterLoading = true;
+    const done = (path) => {
+      this._posterLoading = false;
+      if (path) {
+        this._posters.set(camera, { picture, path, at: now });
+        this._posterFailures.delete(camera);
+        const area = this.shadowRoot?.getElementById("video-area");
+        if (area && this._activeIntercom?.camera === camera) this._drawPoster(area, path);
+      } else {
+        this._posterFailures.set(camera, { picture, at: now });
+      }
+      this._loadPosterBackground();
+    };
+    this._hass.callWS({ type: "auth/sign_path", path: `/api/camera_proxy/${camera}`, expires: POSTER_SIGN_EXPIRES }).then(({ path }) => {
+      const img = new Image();
+      img.onload = () => done(path);
+      img.onerror = () => done(null);
+      img.src = path;
+    }).catch(() => done(null));
+  }
+  _drawPoster(videoArea, path) {
+    videoArea.style.backgroundImage = `url(${path})`;
+    videoArea.style.backgroundSize = "contain";
+    videoArea.style.backgroundPosition = "center";
+    videoArea.style.backgroundRepeat = "no-repeat";
   }
   _updateActionStates() {
     if (!this._hass || !this._config) return;
@@ -1613,8 +1651,9 @@ var BticinoIntercomCard = class extends HTMLElement {
     this.shadowRoot?.getElementById("connecting-overlay")?.classList.remove("visible");
     this.shadowRoot?.getElementById("idle-overlay")?.classList.remove("hidden");
     this.shadowRoot?.getElementById("call-overlay")?.classList.remove("hidden");
-    const videoArea = this.shadowRoot?.getElementById("video-area");
-    if (videoArea) videoArea.style.backgroundImage = "";
+    const camera = this._activeIntercom?.camera;
+    const shown = this._posters.get(camera);
+    if (shown) this._posters.set(camera, { ...shown, at: 0 });
     this._updateIdleOverlay();
     this.shadowRoot?.querySelector("ha-card")?.classList.remove("expanded");
     this._setState(STATE.IDLE);
