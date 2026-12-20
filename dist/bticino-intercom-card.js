@@ -2686,6 +2686,32 @@ console.info(
   "background: #444; color: white; padding: 2px 6px; border-radius: 0 4px 4px 0;"
 );
 
+// src/shared/entity-name.js
+var SEPARATORS = [" ", ": ", " - "];
+function stripDeviceName(name, deviceName) {
+  if (!name || !deviceName) return null;
+  const lower = name.toLowerCase();
+  for (const separator of SEPARATORS) {
+    const prefix = `${deviceName}${separator}`.toLowerCase();
+    if (lower.startsWith(prefix) && name.length > prefix.length) return name.slice(prefix.length);
+  }
+  return null;
+}
+function entityOwnName(hass, entityId) {
+  const stateObj = entityId ? hass?.states?.[entityId] : null;
+  if (!stateObj) return null;
+  if (typeof hass.formatEntityName === "function") {
+    const name2 = hass.formatEntityName(stateObj, { type: "entity" });
+    if (typeof name2 === "string" && name2) return name2;
+  }
+  const entry = hass.entities?.[entityId];
+  const device = entry?.device_id ? hass.devices?.[entry.device_id] : null;
+  const deviceName = device?.name_by_user || device?.name || null;
+  const friendly = stateObj.attributes?.friendly_name || entityId;
+  const name = entry?.name || friendly;
+  return stripDeviceName(name, deviceName) || name;
+}
+
 // src/bticino-100x-card.js
 var CARD_TYPE = "bticino-100x-card";
 var EDITOR_TYPE = "bticino-100x-card-editor";
@@ -3153,7 +3179,6 @@ function resolveEntities(hass, deviceId) {
   found.units = buildUnits(hass, found);
   return found;
 }
-var entityName = (hass, entityId) => entityId ? hass.states[entityId]?.attributes?.friendly_name || null : null;
 function buildUnits(hass, found) {
   const moduleOf = (entityId) => hass.states[entityId]?.attributes?.module_id || null;
   const pairable = found.liveCameras.some(moduleOf) && found.doorbells.some(moduleOf);
@@ -3161,7 +3186,7 @@ function buildUnits(hass, found) {
     const camera = found.liveCameras[0] || null;
     const doorbell = found.doorbells[0] || null;
     if (!camera && !doorbell) return [];
-    return [{ moduleId: null, camera, doorbell, name: entityName(hass, camera || doorbell) }];
+    return [{ moduleId: null, camera, doorbell, name: entityOwnName(hass, camera || doorbell) }];
   }
   const units = /* @__PURE__ */ new Map();
   const slot = (key, moduleId) => {
@@ -3179,7 +3204,7 @@ function buildUnits(hass, found) {
     unit.doorbell = unit.doorbell || doorbell;
   }
   for (const unit of units.values()) {
-    unit.name = entityName(hass, unit.camera) || entityName(hass, unit.doorbell);
+    unit.name = entityOwnName(hass, unit.camera) || entityOwnName(hass, unit.doorbell);
   }
   return [...units.values()];
 }
@@ -4578,7 +4603,7 @@ var Bticino100xCard = class extends HTMLElement {
     const buttons = [];
     found.locks.slice(0, 3).forEach((id) => {
       const stateObj = hass.states[id];
-      const name = found.locks.length > 1 ? stateObj?.attributes.friendly_name || id : t(hass, "open_door");
+      const name = found.locks.length > 1 ? entityOwnName(hass, id) || id : t(hass, "open_door");
       const isOpen = LOCK_OPEN_STATES.includes(stateObj?.state);
       const waiting = this._pendingLock === id && !isOpen;
       buttons.push({
@@ -4934,7 +4959,7 @@ var Bticino100xCard = class extends HTMLElement {
       return {
         key: `extra-${action.entity}`,
         icon: action.icon || stateObj?.attributes.icon || "mdi:gesture-tap-button",
-        text: action.name || stateObj?.attributes.friendly_name || action.entity,
+        text: action.name || entityOwnName(hass, action.entity) || action.entity,
         variant: ACTIVE_STATES.has(stateObj?.state) ? "tonal" : "",
         disabled: !hasValue(stateObj),
         action: () => this._runAction(action, domain)
