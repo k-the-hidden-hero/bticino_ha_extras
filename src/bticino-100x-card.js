@@ -2455,8 +2455,11 @@ class Bticino100xCard extends HTMLElement {
     if (hasTracks && nodes.video.paused) {
       const playPromise = nodes.video.play?.();
       if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
+        playPromise.catch((err) => {
           if (this._session !== session || !this._root) return;
+          // only a refused autoplay needs a tap; a play() aborted because a
+          // reconnect put a new stream in the player must keep the sound on
+          if (err?.name !== 'NotAllowedError') return;
           if (!nodes.video.muted) {
             this._soundOn = false;
             this._autoplayBlocked = true;

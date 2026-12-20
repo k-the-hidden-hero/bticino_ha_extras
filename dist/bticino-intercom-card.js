@@ -4827,8 +4827,9 @@ var Bticino100xCard = class extends HTMLElement {
     if (hasTracks && nodes.video.paused) {
       const playPromise = nodes.video.play?.();
       if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch(() => {
+        playPromise.catch((err) => {
           if (this._session !== session || !this._root) return;
+          if (err?.name !== "NotAllowedError") return;
           if (!nodes.video.muted) {
             this._soundOn = false;
             this._autoplayBlocked = true;

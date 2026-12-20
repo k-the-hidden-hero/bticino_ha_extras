@@ -134,3 +134,43 @@ test('auto-answer handles one card per link, survives a throwing replaceState, a
   await new Promise((r) => setTimeout(r, 350));
   assert.equal(started.length, 3);
 });
+
+// A play() that the browser aborts, because a reconnect put a new stream in
+// the player, is not a refused autoplay: the sound stays on and no pill shows.
+async function playRejectedWith(t, errorName) {
+  const card = makeCard();
+  t.after(() => card.remove());
+  card.hass = hassWith('on');
+  const track = { kind: 'audio' };
+  card._stream = { entityId: 'camera.gate', mode: 'video' };
+  card._session = { stream: { getVideoTracks: () => [], getTracks: () => [track] }, stop: () => {} };
+  card._soundOn = true;
+  const video = card._root.video;
+  Object.defineProperty(video, 'paused', { configurable: true, get: () => true });
+  // happy-dom only takes a real MediaStream
+  let source = null;
+  Object.defineProperty(video, 'srcObject', { configurable: true, get: () => source, set: (s) => (source = s) });
+  let calls = 0;
+  video.play = () => {
+    calls += 1;
+    if (calls > 1) return Promise.resolve();
+    const err = new Error(errorName);
+    err.name = errorName;
+    return Promise.reject(err);
+  };
+  card._syncStream();
+  await new Promise((r) => setTimeout(r, 0));
+  return card;
+}
+
+test('an aborted play() keeps the sound on', async (t) => {
+  const card = await playRejectedWith(t, 'AbortError');
+  assert.ok(!card._autoplayBlocked);
+  assert.equal(card._soundOn, true);
+});
+
+test('a refused autoplay mutes the player and offers the pill', async (t) => {
+  const card = await playRejectedWith(t, 'NotAllowedError');
+  assert.equal(card._autoplayBlocked, true);
+  assert.equal(card._soundOn, false);
+});
