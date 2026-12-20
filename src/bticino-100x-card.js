@@ -9,6 +9,7 @@
  * light, dark and custom themes without a single hard-coded value.
  */
 
+import { entityOwnName } from './shared/entity-name.js';
 import { BticinoCallSession, CALL_STATE, isChromium } from './shared/webrtc.js';
 import { VERSION } from './shared/version.js';
 
@@ -511,8 +512,6 @@ function resolveEntities(hass, deviceId) {
   return found;
 }
 
-const entityName = (hass, entityId) => (entityId ? hass.states[entityId]?.attributes?.friendly_name || null : null);
-
 /**
  * Group the entities of each external unit.
  *
@@ -529,7 +528,7 @@ function buildUnits(hass, found) {
     const camera = found.liveCameras[0] || null;
     const doorbell = found.doorbells[0] || null;
     if (!camera && !doorbell) return [];
-    return [{ moduleId: null, camera, doorbell, name: entityName(hass, camera || doorbell) }];
+    return [{ moduleId: null, camera, doorbell, name: entityOwnName(hass, camera || doorbell) }];
   }
 
   const units = new Map();
@@ -549,7 +548,7 @@ function buildUnits(hass, found) {
   }
   for (const unit of units.values()) {
     // the camera is named after the unit; the doorbell after its lock
-    unit.name = entityName(hass, unit.camera) || entityName(hass, unit.doorbell);
+    unit.name = entityOwnName(hass, unit.camera) || entityOwnName(hass, unit.doorbell);
   }
   return [...units.values()];
 }
@@ -2127,7 +2126,8 @@ class Bticino100xCard extends HTMLElement {
 
     found.locks.slice(0, 3).forEach((id) => {
       const stateObj = hass.states[id];
-      const name = found.locks.length > 1 ? stateObj?.attributes.friendly_name || id : t(hass, 'open_door');
+      // the door's own name: the device's would fill the button and be cut
+      const name = found.locks.length > 1 ? entityOwnName(hass, id) || id : t(hass, 'open_door');
       // the door only stays open for a few seconds, so the button is the receipt
       const isOpen = LOCK_OPEN_STATES.includes(stateObj?.state);
       const waiting = this._pendingLock === id && !isOpen;
@@ -2539,7 +2539,7 @@ class Bticino100xCard extends HTMLElement {
         return {
           key: `extra-${action.entity}`,
           icon: action.icon || stateObj?.attributes.icon || 'mdi:gesture-tap-button',
-          text: action.name || stateObj?.attributes.friendly_name || action.entity,
+          text: action.name || entityOwnName(hass, action.entity) || action.entity,
           variant: ACTIVE_STATES.has(stateObj?.state) ? 'tonal' : '',
           disabled: !hasValue(stateObj),
           action: () => this._runAction(action, domain),
