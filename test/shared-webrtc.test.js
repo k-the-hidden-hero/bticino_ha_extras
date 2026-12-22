@@ -64,6 +64,7 @@ class FakePeerConnection {
     this.localDescription = description;
   }
   async setRemoteDescription(description) {
+    if (this.remoteDescription) throw new Error('Called in wrong state: stable');
     this.remoteDescription = description;
   }
   async addIceCandidate() {}
@@ -320,6 +321,66 @@ test('a subscription rejected after the answer still fails the current call', as
     assert.equal(call.state, CALL_STATE.ERROR);
     assert.equal(call.error, 'subscription lost');
     assert.ok(peer.closed);
+  } finally {
+    call.stop();
+  }
+});
+
+test('duplicate answers during and after negotiation leave the call live', async (t) => {
+  const hass = fakeHass();
+  const call = newCall(hass);
+  const pending = deferred();
+  try {
+    const started = call.start();
+    await until(() => hass.subscriptions.length === 1);
+    const [subscription] = hass.subscriptions;
+    const peer = peers.at(-1);
+    const applyAnswer = peer.setRemoteDescription.bind(peer);
+    const setRemoteDescription = t.mock.method(peer, 'setRemoteDescription', async (description) => {
+      await pending.promise;
+      await applyAnswer(description);
+    });
+    const event = { type: 'answer', answer: 'v=0 answer' };
+    subscription.callback({ type: 'session', session_id: 'session-1' });
+    subscription.callback(event);
+    subscription.callback(event);
+    pending.resolve();
+    await started;
+    await settle();
+    assert.equal(call.state, CALL_STATE.CONNECTING);
+    peer.becomes('connected');
+    subscription.callback(event);
+    await settle();
+
+    assert.equal(setRemoteDescription.mock.callCount(), 1);
+    assert.equal(call.state, CALL_STATE.LIVE);
+    assert.equal(call.error, null);
+    assert.equal(peer.closed, false);
+    assert.equal(subscription.unsubscribed, false);
+  } finally {
+    pending.resolve();
+    call.stop();
+  }
+});
+
+test('a failure applying the first answer still fails the call', async (t) => {
+  const hass = fakeHass();
+  const call = newCall(hass);
+  try {
+    const started = call.start();
+    await until(() => hass.subscriptions.length === 1);
+    const [subscription] = hass.subscriptions;
+    const peer = peers.at(-1);
+    t.mock.method(peer, 'setRemoteDescription', async () => {
+      throw new Error('Invalid SDP');
+    });
+    subscription.callback({ type: 'answer', answer: 'invalid' });
+    await started;
+
+    assert.equal(call.state, CALL_STATE.ERROR);
+    assert.equal(call.error, 'Invalid SDP');
+    assert.ok(peer.closed);
+    assert.ok(subscription.unsubscribed);
   } finally {
     call.stop();
   }
