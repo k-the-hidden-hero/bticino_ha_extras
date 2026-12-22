@@ -206,8 +206,14 @@ export class BticinoCallSession {
   _signal(offerSdp, attempt) {
     return new Promise((resolve, reject) => {
       let settled = false;
+      let answerReceived = false;
       const finish = (err) => {
-        if (settled) return;
+        if (settled) {
+          // Applying the answer finishes negotiation, but the subscription
+          // keeps delivering errors such as the device ending the call.
+          if (err && this._current(attempt)) this._fail(err.message);
+          return;
+        }
         settled = true;
         clearTimeout(this._signalTimer);
         this._signalTimer = null;
@@ -219,7 +225,14 @@ export class BticinoCallSession {
       this.hass.connection
         .subscribeMessage(
           (event) => {
-            if (this._current(attempt)) this._onSignal(event, finish);
+            if (!this._current(attempt)) return;
+            if (event.type === 'answer') {
+              // Claim the answer before applying it, since another can arrive
+              // while setRemoteDescription is still pending.
+              if (answerReceived) return;
+              answerReceived = true;
+            }
+            this._onSignal(event, finish);
           },
           { type: 'camera/webrtc/offer', entity_id: this.entityId, offer: offerSdp },
           // should the main connection drop and come back, resubscribing would
