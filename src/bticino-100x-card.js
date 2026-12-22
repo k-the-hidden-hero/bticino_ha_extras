@@ -11,6 +11,7 @@
 
 import { entityOwnName } from './shared/entity-name.js';
 import { BticinoCallSession, CALL_STATE, isChromium } from './shared/webrtc.js';
+import { syncCallAudio } from './shared/call-audio.js';
 import { VERSION } from './shared/version.js';
 
 const CARD_TYPE = 'bticino-100x-card';
@@ -1611,7 +1612,8 @@ class Bticino100xCard extends HTMLElement {
     nodes.content = el('div', { class: 'content' }, [nodes.badges, nodes.features]);
 
     nodes.video = el('video', { class: 'stream-video', autoplay: '', playsinline: '' });
-    nodes.video.muted = false;
+    nodes.video.muted = true;
+    nodes.audio = el('audio', { autoplay: '' });
     // a track can change size mid-call, so listen to both events
     nodes.video.addEventListener('loadedmetadata', () => this._applyVideoAspect());
     nodes.video.addEventListener('resize', () => this._applyVideoAspect());
@@ -1636,6 +1638,7 @@ class Bticino100xCard extends HTMLElement {
     nodes.streamControls = el('div', { class: 'stream-controls' }, [nodes.micButton, nodes.soundButton]);
     nodes.stream = el('div', { class: 'stream' }, [
       nodes.video,
+      nodes.audio,
       nodes.overlay,
       nodes.unlockBtn,
       nodes.streamLabel,
@@ -2384,6 +2387,7 @@ class Bticino100xCard extends HTMLElement {
     session.stop();
     if (this._root) {
       this._root.video.srcObject = null;
+      this._root.audio.srcObject = null;
       this._root.stream.style.removeProperty('--bt-video-aspect');
     }
   }
@@ -2399,16 +2403,11 @@ class Bticino100xCard extends HTMLElement {
     this._autoplayBlocked = false;
     this._autoAnswered = false;
     this._soundOn = true;
-    const video = this._root?.video;
-    if (video) {
-      video.muted = false;
-      video.play?.()?.catch(() => {});
-    }
     this._session?._audioCtx?.resume?.()?.catch(() => {});
     if (this._session) {
       this._session.reacquireMic();
     }
-    this._syncStream();
+    this._syncStream(true);
   }
 
   _toggleMic() {
@@ -2420,16 +2419,11 @@ class Bticino100xCard extends HTMLElement {
     this._autoplayBlocked = false;
     this._autoAnswered = false;
     this._soundOn = !this._soundOn;
-    const video = this._root?.video;
-    if (video) {
-      video.muted = !this._soundOn;
-      video.play?.()?.catch(() => {});
-    }
     this._session?._audioCtx?.resume?.()?.catch(() => {});
-    this._syncStream();
+    this._syncStream(true);
   }
 
-  _syncStream() {
+  _syncStream(resumeAudio = false) {
     // on a call screen the call's controls are buttons in the row, so the row
     // follows every change of the call, not only the player
     if (this._config.layout === 'kiosk' && this._config.show_controls) this._syncButtons(this._status());
@@ -2447,29 +2441,25 @@ class Bticino100xCard extends HTMLElement {
 
     if (nodes.video.srcObject !== session.stream) nodes.video.srcObject = session.stream;
     const hasVideo = !audioOnly && session.stream.getVideoTracks().length > 0;
-    const hasTracks = session.stream.getTracks().length > 0;
     // keep the player in the layout while it connects, so the card does not
     // collapse and then jump back open when the first frame lands
     nodes.video.hidden = audioOnly;
-    nodes.video.muted = !this._soundOn;
-    if (hasTracks && nodes.video.paused) {
-      const playPromise = nodes.video.play?.();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch((err) => {
-          if (this._session !== session || !this._root) return;
-          // only a refused autoplay needs a tap; a play() aborted because a
-          // reconnect put a new stream in the player must keep the sound on
-          if (err?.name !== 'NotAllowedError') return;
-          if (!nodes.video.muted) {
-            this._soundOn = false;
-            this._autoplayBlocked = true;
-            nodes.video.muted = true;
-            nodes.video.play?.()?.catch(() => {});
-            this._syncStream();
-          }
-        });
-      }
-    }
+    if (hasVideo && nodes.video.paused) nodes.video.play?.()?.catch(() => {});
+    const played = syncCallAudio(
+      nodes.audio,
+      session.state === CALL_STATE.ERROR ? null : session.stream,
+      !this._soundOn,
+      resumeAudio,
+    );
+    played?.catch?.((err) => {
+      if (this._session !== session || !this._root) return;
+      // only a refused autoplay needs a tap; a play() aborted because a
+      // reconnect put a new stream in the player must keep the sound on
+      if (err?.name !== 'NotAllowedError' || nodes.audio.muted) return;
+      this._soundOn = false;
+      this._autoplayBlocked = true;
+      this._syncStream();
+    });
 
     const live = session.state === CALL_STATE.LIVE;
     if (nodes.unlockBtn) {

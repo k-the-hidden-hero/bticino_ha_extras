@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { Window } from 'happy-dom';
 
 const window = new Window({ url: 'http://localhost/' });
-for (const key of ['document', 'customElements', 'HTMLElement', 'CustomEvent', 'Event', 'Node']) {
+for (const key of ['document', 'customElements', 'HTMLElement', 'CustomEvent', 'Event', 'Node', 'MediaStream']) {
   globalThis[key] = window[key];
 }
 globalThis.window = window;
@@ -78,6 +78,45 @@ test('the host element says whether a call rings, is up or is over', (t) => {
   assert.equal(card.dataset.call, 'idle');
 });
 
+for (const mode of ['video', 'audio']) {
+  test(`the 100X card plays call audio in ${mode} mode without video frames`, (t) => {
+    const card = makeCard();
+    t.after(() => card.remove());
+    card.hass = hassWith('off');
+    const { audio, video, soundButton } = card._root;
+    const sound = { kind: 'audio' };
+    const picture = { kind: 'video', muted: true };
+    const stream = new MediaStream(mode === 'video' ? [picture, sound] : [sound]);
+    let playRequests = 0;
+    audio.play = async () => playRequests++;
+    card._toggleStream('camera.gate', mode);
+    card._session = { stream, state: 'live', stop() {} };
+    card._syncStream();
+
+    assert.equal(video.hidden, mode === 'audio');
+    assert.equal(video.readyState, 0);
+    assert.equal(video.muted, true);
+    assert.deepEqual(audio.srcObject.getAudioTracks(), [sound]);
+    assert.deepEqual(audio.srcObject.getVideoTracks(), []);
+    card._syncStream();
+    assert.equal(playRequests, 1, 'a state update must not restart audio');
+
+    soundButton.click();
+    assert.equal(audio.muted, true);
+    soundButton.click();
+    assert.equal(audio.muted, false);
+    assert.equal(playRequests, 2);
+
+    card._session.state = 'error';
+    card._syncStream();
+    assert.equal(audio.srcObject, null);
+    card._session.state = 'live';
+    card._syncStream();
+    card._stopStream();
+    assert.equal(audio.srcObject, null);
+    assert.equal(video.srcObject, null);
+  });
+}
 test('auto-answer handles one card per link, survives a throwing replaceState, and repeats on later links', async (t) => {
   const started = [];
   const makeAutoCard = () => {
@@ -135,23 +174,19 @@ test('auto-answer handles one card per link, survives a throwing replaceState, a
   assert.equal(started.length, 3);
 });
 
-// A play() that the browser aborts, because a reconnect put a new stream in
-// the player, is not a refused autoplay: the sound stays on and no pill shows.
+// A play() of the call audio that the browser aborts, because a reconnect put
+// a new stream in the player, is not a refused autoplay: the sound stays on and no pill shows.
 async function playRejectedWith(t, errorName) {
   const card = makeCard();
   t.after(() => card.remove());
   card.hass = hassWith('on');
   const track = { kind: 'audio' };
   card._stream = { entityId: 'camera.gate', mode: 'video' };
-  card._session = { stream: { getVideoTracks: () => [], getTracks: () => [track] }, stop: () => {} };
+  card._session = { stream: new MediaStream([track]), stop: () => {}, reacquireMic: () => {} };
   card._soundOn = true;
-  const video = card._root.video;
-  Object.defineProperty(video, 'paused', { configurable: true, get: () => true });
-  // happy-dom only takes a real MediaStream
-  let source = null;
-  Object.defineProperty(video, 'srcObject', { configurable: true, get: () => source, set: (s) => (source = s) });
+  const { audio } = card._root;
   let calls = 0;
-  video.play = () => {
+  audio.play = () => {
     calls += 1;
     if (calls > 1) return Promise.resolve();
     const err = new Error(errorName);
@@ -173,4 +208,10 @@ test('a refused autoplay mutes the player and offers the pill', async (t) => {
   const card = await playRejectedWith(t, 'NotAllowedError');
   assert.equal(card._autoplayBlocked, true);
   assert.equal(card._soundOn, false);
+  assert.equal(card._root.audio.muted, true);
+
+  // the tap is the gesture the browser waits for, so it starts the sound
+  card._unlockMedia();
+  assert.equal(card._root.audio.muted, false);
+  assert.equal(card._autoplayBlocked, false);
 });
