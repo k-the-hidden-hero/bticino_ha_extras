@@ -24,6 +24,7 @@ export default [
         MediaStream: 'readonly',
         AudioContext: 'readonly',
         Audio: 'readonly',
+        Image: 'readonly',
         URLSearchParams: 'readonly',
       },
     },
