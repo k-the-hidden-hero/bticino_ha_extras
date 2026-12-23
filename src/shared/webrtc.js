@@ -37,6 +37,35 @@ const stopTracks = (stream) => {
 const SIGNALING_TIMEOUT = 15000;
 const RECONNECT_DELAY = 2000;
 const MAX_RECONNECTS = 3;
+const AUDIO_RTP_WAIT = 1200;
+const AUDIO_RTP_POLL = 75;
+
+/** Give the device a chance to receive audio RTP before taking a ring off hold. */
+async function waitForOutgoingAudio(pc, isCurrent) {
+  let timer;
+  let expired = false;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      resolve();
+    }, AUDIO_RTP_WAIT);
+  });
+  try {
+    while (!expired && isCurrent()) {
+      const stats = await Promise.race([pc.getStats(), deadline]);
+      if (!stats) return;
+      for (const row of stats.values()) {
+        if (row.type === 'outbound-rtp' && (row.kind || row.mediaType) === 'audio' && row.packetsSent > 0) return;
+      }
+      // The media report must still go out when stats are delayed or incomplete.
+      await Promise.race([new Promise((resolve) => setTimeout(resolve, AUDIO_RTP_POLL)), deadline]);
+    }
+  } catch {
+    // Some clients cannot supply RTP statistics. The connected peer still works.
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Chromium is the only engine the device's firmware negotiates correctly. */
 export const isChromium = () => {
@@ -302,10 +331,17 @@ export class BticinoCallSession {
    * anything to unmute. An integration without the command answers
    * unknown_command, which only means there is nobody to tell.
    */
-  _reportConnected() {
-    if (!this._sessionId) return;
+  async _reportConnected() {
+    const sessionId = this._sessionId;
+    if (!sessionId) return;
+    const pc = this._pc;
+    const attempt = this._attempt;
+    const isCurrent = () =>
+      this._current(attempt) && this._pc === pc && this._sessionId === sessionId && pc?.connectionState === 'connected';
+    if (pc?.getStats) await waitForOutgoingAudio(pc, isCurrent);
+    if (!isCurrent()) return;
     this.hass
-      .callWS({ type: `${DOMAIN}/webrtc_connected`, entity_id: this.entityId, session_id: this._sessionId })
+      .callWS({ type: `${DOMAIN}/webrtc_connected`, entity_id: this.entityId, session_id: sessionId })
       .catch((err) => {
         if (err?.code !== 'unknown_command') console.warn('[bticino] webrtc_connected:', err?.message || err);
       });

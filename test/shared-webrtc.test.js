@@ -213,6 +213,93 @@ test('every connection is reported with its own session, reconnects included', a
   call.stop();
 });
 
+test('media readiness waits for outgoing audio RTP', async () => {
+  const hass = fakeHass();
+  const call = newCall(hass);
+  try {
+    const started = call.start();
+    await answer(hass, 'session-1');
+    await started;
+    const peer = peers.at(-1);
+    let packetsSent = 0;
+    peer.getStats = async () =>
+      new Map([
+        ['video', { type: 'outbound-rtp', kind: 'video', packetsSent: 10 }],
+        ['audio', { type: 'outbound-rtp', mediaType: 'audio', packetsSent }],
+      ]);
+    peer.becomes('connected');
+    await settle();
+    assert.equal(call.state, CALL_STATE.LIVE);
+    assert.equal(reports(hass).length, 0);
+
+    packetsSent = 1;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await until(() => reports(hass).length === 1);
+    assert.equal(reports(hass)[0].session_id, 'session-1');
+  } finally {
+    call.stop();
+  }
+});
+
+test('media readiness falls back when RTP statistics fail, stall or show no audio', async (t) => {
+  const statsReaders = {
+    fail: async () => {
+      throw new Error('stats unavailable');
+    },
+    stall: () => new Promise(() => {}),
+    empty: async () => new Map(),
+  };
+  for (const [name, getStats] of Object.entries(statsReaders)) {
+    await t.test(name, async () => {
+      const hass = fakeHass();
+      const call = newCall(hass);
+      try {
+        const started = call.start();
+        await answer(hass, 'session-1');
+        await started;
+        const peer = peers.at(-1);
+        peer.getStats = getStats;
+        peer.becomes('connected');
+        if (name !== 'fail') await new Promise((resolve) => setTimeout(resolve, 1250));
+        await until(() => reports(hass).length === 1);
+        assert.equal(call.state, CALL_STATE.LIVE);
+      } finally {
+        call.stop();
+      }
+    });
+  }
+});
+
+test('a replaced connection cannot report readiness when its pending statistics arrive', async () => {
+  const hass = fakeHass();
+  const call = newCall(hass);
+  const pending = deferred();
+  try {
+    const started = call.start();
+    await answer(hass, 'session-1');
+    await started;
+    const oldPeer = peers.at(-1);
+    oldPeer.getStats = () => pending.promise;
+    oldPeer.becomes('connected');
+    await settle();
+    assert.equal(reports(hass).length, 0);
+
+    const reconnecting = call._connect();
+    await answer(hass, 'session-2');
+    await reconnecting;
+    peers.at(-1).becomes('connected');
+    pending.resolve(new Map([['audio', { type: 'outbound-rtp', kind: 'audio', packetsSent: 1 }]]));
+    await settle();
+    assert.deepEqual(
+      reports(hass).map((message) => message.session_id),
+      ['session-2'],
+    );
+  } finally {
+    pending.resolve(new Map());
+    call.stop();
+  }
+});
+
 test('an integration without the command is not an error', async (t) => {
   const warn = t.mock.method(console, 'warn', () => {});
   const hass = fakeHass();
