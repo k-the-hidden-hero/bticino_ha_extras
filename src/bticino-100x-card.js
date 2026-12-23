@@ -1434,7 +1434,7 @@ class Bticino100xCard extends HTMLElement {
     this._expanded = false;
     this._stream = null;
     this._session = null;
-    this._answeredRing = false;
+    this._answeredRing = null;
     this._soundOn = true;
     this._selectedUnit = null;
   }
@@ -1764,16 +1764,37 @@ class Bticino100xCard extends HTMLElement {
     const hass = this._hass;
     const found = this._found;
     const ringingUnit = found.units.find((unit) => unit.doorbell && hass.states[unit.doorbell]?.state === 'on');
-    const atTheDoor = !!ringingUnit || found.doorbells.some((id) => hass.states[id]?.state === 'on');
-    // the doorbell sensor stays on for its own 30 seconds, so what ends the
-    // ringing is picking the call up here, not the sensor going quiet. Merely
-    // watching the entrance when the bell goes is not an answer: that call is
-    // still waiting, and the card has to keep offering to take it.
-    const onTheRingingCamera = !!this._stream && !!ringingUnit && this._stream.entityId === ringingUnit.camera;
-    const ringing = atTheDoor && !(this._stream && (this._answeredRing || onTheRingingCamera));
+    const sensor = ringingUnit?.doorbell || found.doorbells.find((id) => hass.states[id]?.state === 'on');
+    const atTheDoor = !!sensor;
+    const ring = atTheDoor
+      ? {
+          sensor,
+          started: hass.states[sensor].last_changed,
+          session: hass.states[sensor].attributes.ringing?.session_id,
+        }
+      : null;
+    // Only the particular ring picked up here is suppressed. A preview of
+    // the same entrance, or a new ring while the sensor is still on, can
+    // still be answered.
+    const answered = this._answeredRing;
+    const sameRing =
+      ring &&
+      answered &&
+      ring.sensor === answered.sensor &&
+      ring.started === answered.started &&
+      (!ring.session || !answered.session || ring.session === answered.session);
+    const ringing = atTheDoor && !(this._stream && sameRing);
     const talking = !ringing && (!!this._stream || hass.states[found.busy]?.state === 'on');
     const reachable = found.all.some((id) => hass.states[id] && hass.states[id].state !== 'unavailable');
-    return { ringing, talking, reachable, active: ringing || talking, atTheDoor, ringingUnit: ringingUnit || null };
+    return {
+      ringing,
+      talking,
+      reachable,
+      active: ringing || talking,
+      atTheDoor,
+      ring,
+      ringingUnit: ringingUnit || null,
+    };
   }
 
   /**
@@ -1835,7 +1856,8 @@ class Bticino100xCard extends HTMLElement {
     const config = this._config;
     const status = this._status();
     // the call that was answered here is over: the next ring is a new one
-    if (!status.atTheDoor) this._answeredRing = false;
+    if (!status.atTheDoor) this._answeredRing = null;
+    else if (!status.ringing) this._answeredRing = status.ring;
 
     const classes = ['card'];
     if (config.show_controls) classes.push('controls');
@@ -2165,7 +2187,7 @@ class Bticino100xCard extends HTMLElement {
       let liveIcon = 'mdi:video-outline';
       let liveText = t(hass, 'live');
       let liveVariant = '';
-      if (watching) {
+      if (watching && !status.ringing) {
         liveIcon = 'mdi:phone-hangup';
         liveText = t(hass, 'hang_up');
         // on a call screen, ending the call is the red button it is on a phone
@@ -2182,7 +2204,12 @@ class Bticino100xCard extends HTMLElement {
         variant: liveVariant,
         calling: liveVariant === 'success',
         disabled: !status.reachable,
-        action: target ? () => this._toggleStream(target, 'video') : () => this._openMoreInfo(found.snapshot),
+        action: () => {
+          // Button nodes survive state changes, so resolve the target at click time.
+          const camera = this._activeCamera(this._status());
+          if (camera) this._toggleStream(camera, 'video');
+          else this._openMoreInfo(this._found.snapshot);
+        },
       });
     }
 
@@ -2325,26 +2352,27 @@ class Bticino100xCard extends HTMLElement {
     } catch {
       /* the call matters more than a tidy address bar */
     }
-    this._answeredRing = true;
-    this._autoAnswered = true;
     setTimeout(() => {
-      if (this._root && !this._stream) this._startStream(wanted, mode);
+      if (!this._root || this._detached) return;
+      const status = this._status();
+      if (!this._stream || (status.ringing && mode === 'video' && this._activeCamera(status) === wanted)) {
+        this._toggleStream(wanted, mode, true);
+      }
     }, 300);
   }
 
-  _toggleStream(entityId, mode) {
+  _toggleStream(entityId, mode, autoAnswered = false) {
     if (!entityId) return;
-    if (this._stream && this._stream.entityId === entityId) {
+    const status = this._status();
+    const answering = status.ringing && mode === 'video' && this._activeCamera(status) === entityId;
+    if (this._stream && this._stream.entityId === entityId && !answering) {
       this._stopStream();
       return;
     }
-    // answering is opening the entrance that rings: looking at the other one
-    // while the bell goes leaves that call where it is, still waiting
-    const status = this._status();
-    if (status.ringing && (!status.ringingUnit?.camera || status.ringingUnit.camera === entityId)) {
-      this._answeredRing = true;
-    }
-    this._autoAnswered = false;
+    // A new offer is required to pick up the ring, even if its camera was
+    // already streaming. _startStream releases the preview before opening it.
+    this._answeredRing = answering ? status.ring : null;
+    this._autoAnswered = autoAnswered;
     this._startStream(entityId, mode);
   }
 
@@ -2373,7 +2401,7 @@ class Bticino100xCard extends HTMLElement {
   _stopStream() {
     this._stopSession();
     this._stream = null;
-    this._answeredRing = false;
+    this._answeredRing = null;
     this._autoAnswered = false;
     this._autoplayBlocked = false;
     if (this._root) this._sync();

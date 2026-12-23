@@ -493,6 +493,66 @@ test('answering starts the selected call only once and ignores state updates unt
   assert.equal(card._playing, true);
 });
 
+for (const button of ['call-overlay', 'call-pill']) {
+  test(`the ${button} button answers the selected ring and keeps its identity`, async () => {
+    const hass = makeHass({ admin: true });
+    ring(hass);
+    const card = makeCard(hass);
+    let starts = 0;
+    card._connect = () => starts++;
+    card.shadowRoot.getElementById(button).click();
+    assert.equal(starts, 1);
+    assert.equal(card._callEntity, 'camera.front');
+    assert.equal(card._answeredRingSessionId, 'call-1');
+    assert.equal(card._ringData, null);
+    assert.equal(incoming(card), false);
+    card.hass = { ...hass };
+    assert.equal(incoming(card), false);
+    assert.equal(tones, 1);
+    assert.equal(stops, 1);
+    await settle();
+    card._setState('live');
+    hass.callbacks[0]({ data: { type: 'end', session_id: 'call-1' } });
+    assert.equal(card._playing, false);
+  });
+}
+
+test('the entrance button still opens an idle call and Call Home keeps its target during a ring', () => {
+  const hass = makeHass();
+  const config = structuredClone(CONFIG);
+  config.intercoms[0].call_home = 'camera.indoor';
+  const card = makeCard(hass, config);
+  let starts = 0;
+  card._connect = () => starts++;
+  card.shadowRoot.getElementById('call-overlay').click();
+  assert.equal(card._callEntity, 'camera.front');
+  assert.equal(card._answeredRingSessionId, null);
+  card._hangUp();
+  ring(hass);
+  card.hass = { ...hass };
+  card.shadowRoot.getElementById('call-home-pill').click();
+  assert.equal(card._callEntity, 'camera.indoor');
+  assert.equal(card._answeredRingSessionId, null);
+  assert.equal(starts, 2);
+  assert.ok(incoming(card));
+});
+
+test('a notification answer link uses the normal incoming-call path', async (t) => {
+  const hass = makeHass();
+  ring(hass, 'gate');
+  window.history.replaceState(null, '', '/?answer=camera.gate');
+  t.after(() => window.history.replaceState(null, '', '/'));
+  const card = makeCard(hass);
+  let starts = 0;
+  card._connect = () => starts++;
+  await new Promise((resolve) => setTimeout(resolve, 550));
+  assert.equal(starts, 1);
+  assert.equal(card._callEntity, 'camera.gate');
+  assert.equal(card._answeredRingSessionId, 'call-1');
+  assert.equal(incoming(card), false);
+  assert.equal(window.location.search, '');
+});
+
 test('the regular card plays audio when the video has no frame', () => {
   const card = makeCard(makeHass());
   const sound = { kind: 'audio' };
@@ -581,19 +641,28 @@ test('answering a different entrance explicitly replaces the live view', () => {
   assert.equal(incoming(card), false);
 });
 
-test('answering while already viewing the ringing entrance reuses that stream', () => {
+test('answering while already viewing the ringing entrance opens a fresh session', () => {
   const hass = makeHass();
   const card = makeCard(hass);
-  const stream = { entityId: 'camera.front', stop: () => assert.fail('same stream was replaced') };
-  card._session = stream;
+  let stopped = 0;
+  let starts = 0;
+  const preview = { entityId: 'camera.front', stop: () => stopped++ };
+  card._session = preview;
   card._playing = true;
-  card._connect = () => assert.fail('a second call was started');
+  card._connect = () => {
+    assert.equal(stopped, 1, 'release the preview before starting the answer');
+    starts++;
+  };
   ring(hass);
   card.hass = { ...hass };
+  assert.equal(card._session, preview);
+  assert.equal(stopped, 0);
   card.shadowRoot.getElementById('ring-answer').click();
+  assert.equal(starts, 1);
+  assert.equal(card._answeredRingSessionId, 'call-1');
   assert.equal(incoming(card), false);
-  assert.equal(card._session, stream);
-  card._session = null;
+  card.hass = { ...hass };
+  assert.equal(incoming(card), false);
 });
 
 test('a real media-end event hangs up an answered call, while an unrelated end leaves it open', async () => {
