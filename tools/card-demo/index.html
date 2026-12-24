@@ -338,10 +338,19 @@ function toggleLight() {
 let theme = "light";
 let language = "en";
 
+// as in Home Assistant, last_changed moves only with the state: the cards tell
+// one ring from the next by it
+const changes = {};
+function changedAt(entity_id, state) {
+  if (changes[entity_id]?.state !== state) changes[entity_id] = { state, at: new Date().toISOString() };
+  return changes[entity_id].at;
+}
+
 function buildStates() {
-  const off = sim.offline;
-  const put = (entity_id, state, attributes = {}) =>
-    [entity_id, { entity_id, state: off ? "unavailable" : state, attributes, last_changed: new Date().toISOString() }];
+  const put = (entity_id, value, attributes = {}) => {
+    const state = sim.offline ? "unavailable" : value;
+    return [entity_id, { entity_id, state, attributes, last_changed: changedAt(entity_id, state) }];
+  };
   // an older integration publishes no module_id, and the card falls back
   const mod = (moduleId) => (sim.legacy ? {} : { module_id: moduleId });
   const answered = sim.calls.filter((c) => c.answered === true).length;
