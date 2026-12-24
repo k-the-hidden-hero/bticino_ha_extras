@@ -3372,6 +3372,7 @@ function deviceSvg(interactive) {
   <g transform="translate(174 184)">${key("bt-hangup", "", glyph(MDI.phoneHangup, 0, 0, 16))}</g>
 </svg>`;
 }
+var NAME_BESIDE = "--button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px);";
 var STYLE = `
 :host {
   display: block;
@@ -3677,38 +3678,24 @@ button:disabled { cursor: not-allowed; }
    icon are told apart by nothing else. */
 .button .text {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  min-width: 0; max-width: 100%; overflow: hidden; line-height: 16px;
+  min-width: 0; max-width: 100%; overflow: hidden; line-height: calc(4 / 3);
   overflow-wrap: anywhere; text-wrap: balance;
 }
 /* The name sits under the icon, and beside it once every button has 120px.
    The queries see the container's content box, so these are row widths. */
-.features[data-count="1"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
-@container (min-width: 248px) {
-  .features[data-count="2"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
-}
-@container (min-width: 376px) {
-  .features[data-count="3"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
-}
-@container (min-width: 504px) {
-  .features[data-count="4"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
-}
-@container (min-width: 632px) {
-  .features[data-count="5"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
-}
-@container (min-width: 760px) {
-  .features[data-count="6"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
-}
+.features[data-count="1"] { ${NAME_BESIDE} }
+@container (min-width: 248px) { .features[data-count="2"] { ${NAME_BESIDE} } }
+@container (min-width: 376px) { .features[data-count="3"] { ${NAME_BESIDE} } }
+@container (min-width: 504px) { .features[data-count="4"] { ${NAME_BESIDE} } }
+@container (min-width: 632px) { .features[data-count="5"] { ${NAME_BESIDE} } }
+@container (min-width: 760px) { .features[data-count="6"] { ${NAME_BESIDE} } }
 /* Under 70px a button breaks words, so the row wraps before that, and evenly:
    2+2, 3+2 and 3+3 rather than a last button on its own line. */
 @container (width < 304px) { .features[data-count="4"] { --button-basis: 40%; } }
 @container (width < 382px) { .features[data-count="5"] { --button-basis: max(30%, min(70px, 45%)); } }
 @container (width < 460px) { .features[data-count="6"] { --button-basis: max(30%, min(70px, 45%)); } }
 /* half a phone wide, two do not fit side by side: one per row, name beside the icon */
-@container (width < 148px) {
-  .features:not([data-count="2"]) {
-    --button-basis: 100%; --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px);
-  }
-}
+@container (width < 148px) { .features:not([data-count="2"]) { --button-basis: 100%; ${NAME_BESIDE} } }
 
 /* --- recent calls ------------------------------------------------------- */
 /* The recent calls live behind a row that expands the card, like a feature row. */
