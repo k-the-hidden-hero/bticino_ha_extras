@@ -1357,6 +1357,12 @@ class BticinoIntercomCard extends HTMLElement {
   // ========== Call / Hang Up ==========
 
   _startCall(target = 'external') {
+    // The phone overlay, header button and notification link also answer the
+    // selected entrance when a ring is waiting there.
+    if (target === 'external' && this._ringData && this._ringData.camera_entity_id === this._activeIntercom?.camera) {
+      this._answerIncomingCall();
+      return;
+    }
     if (this._playing) return;
     // Kept on the instance so a reconnect redials the same target.
     this._callTarget = this._activeIntercom?.call_home ? target : 'external';
@@ -1900,14 +1906,17 @@ class BticinoIntercomCard extends HTMLElement {
 
   _answerIncomingCall() {
     const data = this._ringData;
+    if (!data) return;
     this._ignoreCurrentRing();
-    const index = this._config.intercoms.findIndex((ic) => ic.camera === data?.camera_entity_id);
-    if (this._playing && this._session?.entityId !== data?.camera_entity_id) this._hangUp();
+    const index = this._config.intercoms.findIndex((ic) => ic.camera === data.camera_entity_id);
+    // A live view was negotiated before the ring. Open a new WebRTC session
+    // so the integration can answer the device's incoming offer.
+    if (this._playing) this._hangUp();
     if (index >= 0 && index !== this._activeIndex) {
       this._activeIndex = index;
       this._render();
     }
-    this._answeredRingSessionId = data?.session_id;
+    this._answeredRingSessionId = data.session_id;
     this.shadowRoot?.querySelector('ha-card')?.classList.remove('ringing');
     this._stopRingtone();
     this._restoreActionBar();

@@ -22,7 +22,7 @@ await import(pathToFileURL(cardFile).href);
 
 const DEVICE = 'bridge-device';
 
-function hassWith(doorbell) {
+function hassWith(doorbell, session = 'ring-1') {
   const entity = (entity_id) => ({ entity_id, platform: 'bticino_intercom', device_id: DEVICE });
   return {
     language: 'en',
@@ -40,7 +40,13 @@ function hassWith(doorbell) {
       'binary_sensor.gate_call': {
         entity_id: 'binary_sensor.gate_call',
         state: doorbell,
-        attributes: { device_class: 'sound', module_id: 'gate', friendly_name: 'Gate' },
+        last_changed: '2026-12-23T12:00:00Z',
+        attributes: {
+          device_class: 'sound',
+          module_id: 'gate',
+          friendly_name: 'Gate',
+          ringing: { session_id: session },
+        },
       },
     },
     callWS: async () => ({ events: [] }),
@@ -76,6 +82,128 @@ test('the host element says whether a call rings, is up or is over', (t) => {
   card._stream = null;
   card.hass = hassWith('off');
   assert.equal(card.dataset.call, 'idle');
+});
+
+test('a same-entrance ring during live view remains answerable and replaces the preview on Answer', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  const starts = [];
+  card._startStream = (entityId, mode) => {
+    starts.push({ entityId, mode });
+    card._stream = { entityId, mode };
+    card._sync();
+  };
+  card.hass = hassWith('off');
+  const liveButton = card._buttonNodes.live.node;
+  liveButton.click();
+  assert.equal(card.dataset.call, 'talking');
+  assert.equal(liveButton.title, 'Hang up');
+  const preview = card._stream;
+
+  card.hass = hassWith('on');
+  assert.equal(card.dataset.call, 'ringing');
+  assert.equal(card._stream, preview);
+  assert.equal(starts.length, 1);
+  assert.equal(card._buttonNodes.live.node.title, 'Answer');
+  card._buttonNodes.live.node.click();
+  assert.deepEqual(starts, [
+    { entityId: 'camera.gate', mode: 'video' },
+    { entityId: 'camera.gate', mode: 'video' },
+  ]);
+  assert.notEqual(card._stream, preview);
+  assert.equal(card.dataset.call, 'talking');
+  assert.equal(card._buttonNodes.live.node.title, 'Hang up');
+  card.hass = hassWith('on');
+  assert.equal(card.dataset.call, 'talking');
+
+  // A replacement session may arrive while the same sensor is still on.
+  card.hass = hassWith('on', 'ring-2');
+  assert.equal(card.dataset.call, 'ringing');
+  assert.equal(card._buttonNodes.live.node.title, 'Answer');
+  card._buttonNodes.live.node.click();
+  assert.equal(starts.length, 3);
+  assert.equal(card._answeredRing.session, 'ring-2');
+  card.hass = hassWith('off');
+  card._buttonNodes.live.node.click();
+  assert.equal(card.dataset.call, 'idle');
+});
+
+test('a new ring at another entrance updates the existing Answer button target', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  const hass = hassWith('off');
+  hass.entities['camera.front'] = { ...hass.entities['camera.gate'], entity_id: 'camera.front' };
+  hass.entities['binary_sensor.front_call'] = {
+    ...hass.entities['binary_sensor.gate_call'],
+    entity_id: 'binary_sensor.front_call',
+  };
+  hass.states['camera.front'] = {
+    ...hass.states['camera.gate'],
+    entity_id: 'camera.front',
+    attributes: { ...hass.states['camera.gate'].attributes, module_id: 'front' },
+  };
+  hass.states['binary_sensor.front_call'] = {
+    ...hass.states['binary_sensor.gate_call'],
+    entity_id: 'binary_sensor.front_call',
+    attributes: { ...hass.states['binary_sensor.gate_call'].attributes, module_id: 'front' },
+    state: 'off',
+  };
+  const starts = [];
+  card._startStream = (entityId, mode) => {
+    starts.push(entityId);
+    card._stream = { entityId, mode };
+    card._sync();
+  };
+  card.hass = hass;
+  card._buttonNodes.live.node.click();
+  assert.equal(starts[0], 'camera.gate');
+  const next = {
+    ...hass,
+    states: { ...hass.states, 'binary_sensor.front_call': { ...hass.states['binary_sensor.front_call'], state: 'on' } },
+  };
+  card.hass = next;
+  assert.equal(card.dataset.call, 'ringing');
+  assert.equal(card._buttonNodes.live.node.title, 'Answer');
+  card._buttonNodes.live.node.click();
+  assert.deepEqual(starts, ['camera.gate', 'camera.front']);
+  assert.equal(card.dataset.call, 'talking');
+});
+
+test('the live button still opens the snapshot if no streaming camera exists', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  const hass = hassWith('on');
+  hass.states['camera.gate'].attributes.supported_features = 0;
+  card.hass = hass;
+  const opened = [];
+  card.addEventListener('hass-more-info', (event) => opened.push(event.detail.entityId));
+  card._buttonNodes.live.node.click();
+  assert.deepEqual(opened, ['camera.gate']);
+  assert.equal(card._stream, null);
+});
+
+test('a notification answer link replaces an existing preview of the ringing entrance', async (t) => {
+  const card = makeCard();
+  t.after(() => {
+    card.remove();
+    window.history.replaceState(null, '', '/');
+  });
+  let starts = 0;
+  card._startStream = (entityId, mode) => {
+    starts++;
+    card._stream = { entityId, mode };
+    card._sync();
+  };
+  card.hass = hassWith('off');
+  card._buttonNodes.live.node.click();
+  assert.equal(starts, 1);
+  window.history.replaceState(null, '', '/?answer=camera.gate');
+  card.hass = hassWith('on');
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.equal(starts, 2);
+  assert.equal(card._answeredRing.session, 'ring-1');
+  assert.equal(card._autoAnswered, true);
+  assert.equal(card.dataset.call, 'talking');
 });
 
 for (const mode of ['video', 'audio']) {
@@ -141,7 +269,7 @@ test('auto-answer handles one card per link, survives a throwing replaceState, a
 
   assert.equal(started.length, 1);
   assert.equal(started[0].card, card1);
-  assert.equal(card1._answeredRing, true);
+  assert.equal(card1._answeredRing.session, 'ring-1');
   assert.equal(window.location.search, '');
 
   // Hang up and receive a second notification in the same session -> answers again.
