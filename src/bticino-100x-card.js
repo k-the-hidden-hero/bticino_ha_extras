@@ -955,13 +955,14 @@ button:disabled { cursor: not-allowed; }
 .badge .stack { display: flex; flex-direction: column; min-width: 0; }
 
 /* --- buttons ------------------------------------------------------------ */
-.features { display: flex; gap: 8px; }
+.features { display: flex; flex-wrap: wrap; gap: 8px; }
 .button {
   position: relative; overflow: hidden; z-index: 0;
-  flex: 1 1 0; min-width: 0; height: 42px;
-  display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 8px;
+  flex: 1 1 var(--button-basis, min(70px, 45%)); min-width: 0; min-height: 42px;
+  display: flex; flex-direction: var(--button-flow, column); align-items: center;
+  justify-content: var(--button-pack, flex-start); gap: 4px 8px; padding: 8px 4px;
   border-radius: var(--radius);
-  font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-medium, 500);
+  font-size: var(--button-font, var(--ha-font-size-s, 12px)); font-weight: var(--ha-font-weight-medium, 500);
   color: var(--primary-text-color); --mdc-icon-size: 20px; outline: none;
 }
 .button::before {
@@ -986,17 +987,42 @@ button:disabled { cursor: not-allowed; }
 .button:focus-visible { box-shadow: 0 0 0 2px var(--tile-color); }
 .button:disabled { color: var(--disabled-text-color, #bdbdbd); }
 .button > * { position: relative; }
-/* One row always: the label shows where it fits, and gives way to the icon alone
-   where it does not. A long translation ellipsizes rather than pushing the row. */
-.button .text { display: none; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.features[data-count="1"] .text { display: block; }
-/* the query sees the container's content box, so these are row widths, not card widths */
-@container (min-width: 220px) { .features[data-count="2"] .text { display: block; } }
-@container (min-width: 340px) { .features[data-count="3"] .text { display: block; } }
-@container (min-width: 460px) { .features[data-count="4"] .text { display: block; } }
-@container (min-width: 580px) { .features[data-count="5"] .text { display: block; } }
-@container (min-width: 700px) { .features[data-count="6"] .text { display: block; } }
-@container (min-width: 580px) { .features[data-count="5"] .text { display: block; } }
+/* A button always shows its name, on two lines at most: two doors with the same
+   icon are told apart by nothing else. */
+.button .text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  min-width: 0; max-width: 100%; overflow: hidden; line-height: 16px;
+  overflow-wrap: anywhere; text-wrap: balance;
+}
+/* The name sits under the icon, and beside it once every button has 120px.
+   The queries see the container's content box, so these are row widths. */
+.features[data-count="1"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
+@container (min-width: 248px) {
+  .features[data-count="2"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
+}
+@container (min-width: 376px) {
+  .features[data-count="3"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
+}
+@container (min-width: 504px) {
+  .features[data-count="4"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
+}
+@container (min-width: 632px) {
+  .features[data-count="5"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
+}
+@container (min-width: 760px) {
+  .features[data-count="6"] { --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px); }
+}
+/* Under 70px a button breaks words, so the row wraps before that, and evenly:
+   2+2, 3+2 and 3+3 rather than a last button on its own line. */
+@container (width < 304px) { .features[data-count="4"] { --button-basis: 40%; } }
+@container (width < 382px) { .features[data-count="5"] { --button-basis: max(30%, min(70px, 45%)); } }
+@container (width < 460px) { .features[data-count="6"] { --button-basis: max(30%, min(70px, 45%)); } }
+/* half a phone wide, two do not fit side by side: one per row, name beside the icon */
+@container (width < 148px) {
+  .features:not([data-count="2"]) {
+    --button-basis: 100%; --button-flow: row; --button-pack: center; --button-font: var(--ha-font-size-m, 14px);
+  }
+}
 
 /* --- recent calls ------------------------------------------------------- */
 /* The recent calls live behind a row that expands the card, like a feature row. */
@@ -1265,7 +1291,7 @@ dialog[open]::backdrop { opacity: 1; }
 [data-layout="kiosk"] .button ha-icon {
   display: flex; align-items: center; justify-content: center; height: 56px; --mdc-icon-size: 26px;
 }
-[data-layout="kiosk"] .button .text { display: block; max-width: 100%; }
+[data-layout="kiosk"] .button .text { display: block; white-space: nowrap; text-overflow: ellipsis; line-height: normal; }
 /* answering and hanging up are told apart by colour, so the row stays even */
 
 /* the call's own controls are in the row below, so the corner stays clear;
