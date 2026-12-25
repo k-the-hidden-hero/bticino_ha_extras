@@ -14,6 +14,14 @@ var DOMAIN = "bticino_intercom";
 var stopTracks = (stream) => {
   for (const track of stream?.getTracks?.() || []) track.stop();
 };
+var ENDINGS = {
+  call_ended: "call_over",
+  replaced: "video_elsewhere",
+  busy: "video_elsewhere",
+  terminate: "call_over",
+  rescind: "call_over"
+};
+var endingOf = ({ code, message }) => ["terminate", "rescind"].includes(code) && message && message !== code ? void 0 : ENDINGS[code];
 var SIGNALING_TIMEOUT = 15e3;
 var RECONNECT_DELAY = 2e3;
 var MAX_RECONNECTS = 3;
@@ -49,13 +57,25 @@ var isChromium = () => {
   return !/Safari/i.test(ua);
 };
 var BticinoCallSession = class {
-  constructor(hass, { entityId, wantsVideo, autoMic = true, maxReconnects = MAX_RECONNECTS, onState, onNotice }) {
+  constructor(hass, {
+    entityId,
+    wantsVideo,
+    autoMic = true,
+    maxReconnects = MAX_RECONNECTS,
+    canReconnect = () => true,
+    onState,
+    onEnded,
+    onNotice
+  }) {
     this.hass = hass;
     this.entityId = entityId;
     this.wantsVideo = !!wantsVideo;
     this.autoMic = autoMic !== false;
     this.maxReconnects = maxReconnects;
+    this.canReconnect = canReconnect;
     this.onState = onState || (() => {
+    });
+    this.onEnded = onEnded || (() => {
     });
     this.onNotice = onNotice || (() => {
     });
@@ -156,7 +176,7 @@ var BticinoCallSession = class {
       if (!this._current(attempt)) return;
       await this._signal(this._pc.localDescription.sdp, attempt);
     } catch (err) {
-      if (this._current(attempt)) this._fail(err?.message || String(err));
+      if (this._current(attempt)) this._over(err);
     }
   }
   async _iceServers() {
@@ -192,7 +212,7 @@ var BticinoCallSession = class {
       let answerReceived = false;
       const finish = (err) => {
         if (settled) {
-          if (err && this._current(attempt)) this._fail(err.message);
+          if (err && this._current(attempt)) this._over(err);
           return;
         }
         settled = true;
@@ -244,7 +264,8 @@ var BticinoCallSession = class {
       } catch {
       }
     } else if (event.type === "error") {
-      finish(new Error(event.message || event.code || "signaling error"));
+      const err = new Error(event.message || event.code || "signaling error");
+      finish(Object.assign(err, { ending: endingOf(event) }));
     }
   }
   _sendCandidate(candidate) {
@@ -291,7 +312,9 @@ var BticinoCallSession = class {
     this._set(CALL_STATE.RECONNECTING);
     this._reconnectTimer = setTimeout(() => {
       this._reconnectTimer = null;
-      if (this._wanted) this._connect();
+      if (!this._wanted) return;
+      if (this.canReconnect()) this._connect();
+      else this._end();
     }, RECONNECT_DELAY);
   }
   /** Swap the silence the device needs for the real microphone, and back. */
@@ -411,6 +434,14 @@ var BticinoCallSession = class {
   _fail(message) {
     this._teardown();
     this._set(CALL_STATE.ERROR, message);
+  }
+  _end(notice) {
+    this.stop();
+    this.onEnded(notice);
+  }
+  _over(err) {
+    if (err?.ending) this._end(err.ending);
+    else this._fail(err?.message || String(err));
   }
   stop() {
     this._teardown();
@@ -646,7 +677,9 @@ var ERROR_MESSAGES = {
 };
 var CALL_NOTICES = {
   mic_insecure: "Microphone requires HTTPS. Access HA via https:// to use two-way audio.",
-  mic_denied: "Microphone access was denied."
+  mic_denied: "Microphone access was denied.",
+  call_over: "The call is over.",
+  video_elsewhere: "The video was opened on another screen."
 };
 var POSTER_SIGN_EXPIRES = 300;
 var POSTER_REFRESH_MS = 240 * 1e3;
@@ -1756,6 +1789,15 @@ var BticinoIntercomCard = class extends HTMLElement {
       onState: (session) => {
         if (this._session === session) this._onCallState(session);
       },
+      canReconnect: () => this._ringData?.camera_entity_id !== this._callEntity,
+      onEnded: (key) => {
+        if (this._session !== call) return;
+        if (key) call.onNotice(key);
+        const ring = this._ringData;
+        this._ringData = null;
+        this._hangUp();
+        if (ring) this._showRingOverlay(ring);
+      },
       // a notice is something to read, not a failure: the call stays live,
       // and one that lands after the hang-up belongs to a call that is over
       onNotice: (key) => {
@@ -2818,6 +2860,8 @@ var STRINGS = {
     call_failed: "Call failed",
     mic_on: "Microphone on",
     mic_off: "Microphone off",
+    call_over: "The call is over",
+    video_elsewhere: "The video was opened on another screen",
     mic_denied: "The browser refused the microphone",
     mic_insecure: "The microphone needs a secure connection: open Home Assistant over https",
     sound_on: "Sound on",
@@ -2862,6 +2906,8 @@ var STRINGS = {
     call_failed: "Chiamata non riuscita",
     mic_on: "Microfono acceso",
     mic_off: "Microfono spento",
+    call_over: "La chiamata è terminata",
+    video_elsewhere: "Il video è stato aperto su un altro schermo",
     mic_denied: "Il browser ha negato il microfono",
     mic_insecure: "Il microfono richiede una connessione sicura: apri Home Assistant in https",
     sound_on: "Audio acceso",
@@ -2906,6 +2952,8 @@ var STRINGS = {
     call_failed: "Appel échoué",
     mic_on: "Micro actif",
     mic_off: "Micro coupé",
+    call_over: "L'appel est terminé",
+    video_elsewhere: "La vidéo a été ouverte sur un autre écran",
     mic_denied: "Le navigateur a refusé le micro",
     mic_insecure: "Le micro exige une connexion sécurisée: ouvrez Home Assistant en https",
     sound_on: "Son actif",
@@ -2950,6 +2998,8 @@ var STRINGS = {
     call_failed: "Anruf fehlgeschlagen",
     mic_on: "Mikrofon an",
     mic_off: "Mikrofon aus",
+    call_over: "Der Anruf ist beendet",
+    video_elsewhere: "Das Video wurde auf einem anderen Bildschirm geöffnet",
     mic_denied: "Der Browser hat das Mikrofon abgelehnt",
     mic_insecure: "Das Mikrofon braucht eine sichere Verbindung: öffne Home Assistant über https",
     sound_on: "Ton an",
@@ -2994,6 +3044,8 @@ var STRINGS = {
     call_failed: "Llamada fallida",
     mic_on: "Microfono activado",
     mic_off: "Microfono apagado",
+    call_over: "La llamada ha terminado",
+    video_elsewhere: "El vídeo se ha abierto en otra pantalla",
     mic_denied: "El navegador ha rechazado el micrófono",
     mic_insecure: "El micrófono necesita una conexión segura: abre Home Assistant en https",
     sound_on: "Sonido activado",
@@ -4902,6 +4954,15 @@ var Bticino100xCard = class extends HTMLElement {
       wantsVideo: mode === "video",
       onState: () => {
         if (this._session === session && this._root) this._syncStream();
+      },
+      canReconnect: () => {
+        const status = this._status();
+        return !status.ringing || this._activeCamera(status) !== entityId;
+      },
+      onEnded: (key) => {
+        if (this._session !== session) return;
+        if (key) session.onNotice(key);
+        this._stopStream();
       },
       onNotice: (key) => {
         if (this._session === session) fireEvent(this, "hass-notification", { message: t(this._hass, key) });

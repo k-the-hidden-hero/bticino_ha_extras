@@ -56,6 +56,8 @@ const STRINGS = {
     call_failed: 'Call failed',
     mic_on: 'Microphone on',
     mic_off: 'Microphone off',
+    call_over: 'The call is over',
+    video_elsewhere: 'The video was opened on another screen',
     mic_denied: 'The browser refused the microphone',
     mic_insecure: 'The microphone needs a secure connection: open Home Assistant over https',
     sound_on: 'Sound on',
@@ -100,6 +102,8 @@ const STRINGS = {
     call_failed: 'Chiamata non riuscita',
     mic_on: 'Microfono acceso',
     mic_off: 'Microfono spento',
+    call_over: 'La chiamata è terminata',
+    video_elsewhere: 'Il video è stato aperto su un altro schermo',
     mic_denied: 'Il browser ha negato il microfono',
     mic_insecure: 'Il microfono richiede una connessione sicura: apri Home Assistant in https',
     sound_on: 'Audio acceso',
@@ -144,6 +148,8 @@ const STRINGS = {
     call_failed: 'Appel échoué',
     mic_on: 'Micro actif',
     mic_off: 'Micro coupé',
+    call_over: "L'appel est terminé",
+    video_elsewhere: 'La vidéo a été ouverte sur un autre écran',
     mic_denied: 'Le navigateur a refusé le micro',
     mic_insecure: 'Le micro exige une connexion sécurisée: ouvrez Home Assistant en https',
     sound_on: 'Son actif',
@@ -188,6 +194,8 @@ const STRINGS = {
     call_failed: 'Anruf fehlgeschlagen',
     mic_on: 'Mikrofon an',
     mic_off: 'Mikrofon aus',
+    call_over: 'Der Anruf ist beendet',
+    video_elsewhere: 'Das Video wurde auf einem anderen Bildschirm geöffnet',
     mic_denied: 'Der Browser hat das Mikrofon abgelehnt',
     mic_insecure: 'Das Mikrofon braucht eine sichere Verbindung: öffne Home Assistant über https',
     sound_on: 'Ton an',
@@ -232,6 +240,8 @@ const STRINGS = {
     call_failed: 'Llamada fallida',
     mic_on: 'Microfono activado',
     mic_off: 'Microfono apagado',
+    call_over: 'La llamada ha terminado',
+    video_elsewhere: 'El vídeo se ha abierto en otra pantalla',
     mic_denied: 'El navegador ha rechazado el micrófono',
     mic_insecure: 'El micrófono necesita una conexión segura: abre Home Assistant en https',
     sound_on: 'Sonido activado',
@@ -2400,6 +2410,15 @@ class Bticino100xCard extends HTMLElement {
       wantsVideo: mode === 'video',
       onState: () => {
         if (this._session === session && this._root) this._syncStream();
+      },
+      canReconnect: () => {
+        const status = this._status();
+        return !status.ringing || this._activeCamera(status) !== entityId;
+      },
+      onEnded: (key) => {
+        if (this._session !== session) return;
+        if (key) session.onNotice(key);
+        this._stopStream();
       },
       onNotice: (key) => {
         // a refusal that lands after the hang-up belongs to a call that is over

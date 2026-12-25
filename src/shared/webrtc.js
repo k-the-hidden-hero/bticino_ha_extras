@@ -16,7 +16,8 @@
  *    sends it.
  *
  * The caller gets a MediaStream, a state and two callbacks: `onState` for what
- * the card draws, `onNotice` for what the user should be told. Everything the
+ * the card draws, `onEnded` for a call that is over and `onNotice` for what
+ * the user should be told. Everything the
  * device needs and the user never sees stays in here.
  */
 
@@ -33,6 +34,19 @@ const DOMAIN = 'bticino_intercom';
 const stopTracks = (stream) => {
   for (const track of stream?.getTracks?.() || []) track.stop();
 };
+
+// The codes of a call that is over although nothing went wrong, and the notice
+// that says why. A refusal by the device has one of the last two codes too, but
+// it comes with a message of its own.
+const ENDINGS = {
+  call_ended: 'call_over',
+  replaced: 'video_elsewhere',
+  busy: 'video_elsewhere',
+  terminate: 'call_over',
+  rescind: 'call_over',
+};
+const endingOf = ({ code, message }) =>
+  ['terminate', 'rescind'].includes(code) && message && message !== code ? undefined : ENDINGS[code];
 
 const SIGNALING_TIMEOUT = 15000;
 const RECONNECT_DELAY = 2000;
@@ -76,7 +90,19 @@ export const isChromium = () => {
 };
 
 export class BticinoCallSession {
-  constructor(hass, { entityId, wantsVideo, autoMic = true, maxReconnects = MAX_RECONNECTS, onState, onNotice }) {
+  constructor(
+    hass,
+    {
+      entityId,
+      wantsVideo,
+      autoMic = true,
+      maxReconnects = MAX_RECONNECTS,
+      canReconnect = () => true,
+      onState,
+      onEnded,
+      onNotice,
+    },
+  ) {
     this.hass = hass;
     this.entityId = entityId;
     this.wantsVideo = !!wantsVideo;
@@ -84,7 +110,13 @@ export class BticinoCallSession {
     // option says not to can leave it to the button
     this.autoMic = autoMic !== false;
     this.maxReconnects = maxReconnects;
+    // an offer sent while the bell rings answers the visitor, so only the card
+    // knows whether a view that dropped may come back by itself
+    this.canReconnect = canReconnect;
     this.onState = onState || (() => {});
+    // nothing went wrong, so the card goes back to rest instead of showing an
+    // error; the notice says why, if there is something to say
+    this.onEnded = onEnded || (() => {});
     // something the user should read, rather than a state the card draws
     this.onNotice = onNotice || (() => {});
     this.stream = new MediaStream();
@@ -197,7 +229,7 @@ export class BticinoCallSession {
       if (!this._current(attempt)) return;
       await this._signal(this._pc.localDescription.sdp, attempt);
     } catch (err) {
-      if (this._current(attempt)) this._fail(err?.message || String(err));
+      if (this._current(attempt)) this._over(err);
     }
   }
 
@@ -240,7 +272,7 @@ export class BticinoCallSession {
         if (settled) {
           // Applying the answer finishes negotiation, but the subscription
           // keeps delivering errors such as the device ending the call.
-          if (err && this._current(attempt)) this._fail(err.message);
+          if (err && this._current(attempt)) this._over(err);
           return;
         }
         settled = true;
@@ -301,7 +333,8 @@ export class BticinoCallSession {
         /* a candidate we cannot use is not fatal */
       }
     } else if (event.type === 'error') {
-      finish(new Error(event.message || event.code || 'signaling error'));
+      const err = new Error(event.message || event.code || 'signaling error');
+      finish(Object.assign(err, { ending: endingOf(event) }));
     }
   }
 
@@ -357,7 +390,9 @@ export class BticinoCallSession {
     this._set(CALL_STATE.RECONNECTING);
     this._reconnectTimer = setTimeout(() => {
       this._reconnectTimer = null;
-      if (this._wanted) this._connect();
+      if (!this._wanted) return;
+      if (this.canReconnect()) this._connect();
+      else this._end();
     }, RECONNECT_DELAY);
   }
 
@@ -493,6 +528,16 @@ export class BticinoCallSession {
   _fail(message) {
     this._teardown();
     this._set(CALL_STATE.ERROR, message);
+  }
+
+  _end(notice) {
+    this.stop();
+    this.onEnded(notice);
+  }
+
+  _over(err) {
+    if (err?.ending) this._end(err.ending);
+    else this._fail(err?.message || String(err));
   }
 
   stop() {

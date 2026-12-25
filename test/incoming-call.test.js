@@ -26,6 +26,8 @@ globalThis.Audio = class {
 
 await import(pathToFileURL(process.env.CARD_FILE || path.resolve('src/bticino-intercom-card.js')).href);
 
+const { BticinoCallSession } = await import(pathToFileURL(path.resolve('src/shared/webrtc.js')).href);
+
 const CONFIG = {
   intercoms: [
     { name: 'Front', camera: 'camera.front', actions: [{ entity: 'lock.front', service: 'lock.unlock' }] },
@@ -608,6 +610,28 @@ test('ringing during live view keeps its media and shows the overlay and rington
   card.shadowRoot.getElementById('ring-open').click();
   assert.deepEqual(hass.services[0][3], { entity_id: 'lock.gate' });
   card._session = null;
+});
+
+test('a live view that is over goes back to rest and leaves the ring on screen', (t) => {
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  const hass = makeHass();
+  const card = makeCard(hass);
+  const notices = [];
+  card.addEventListener('hass-notification', (event) => notices.push(event.detail.message));
+  card._startCall();
+  const session = card._session;
+  assert.equal(session.canReconnect(), true);
+
+  ring(hass);
+  card.hass = { ...hass };
+  assert.equal(session.canReconnect(), false, 'coming back now would answer the ring');
+  session.onEnded('video_elsewhere');
+
+  assert.equal(card._playing, false);
+  assert.equal(card._session, null);
+  assert.ok(incoming(card), 'somebody is still at the door');
+  assert.ok(card.shadowRoot.getElementById('ring-answer'));
+  assert.deepEqual(notices, ['The video was opened on another screen.']);
 });
 
 test('a live media update does not fade the still-ringing overlay', () => {

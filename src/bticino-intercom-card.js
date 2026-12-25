@@ -226,6 +226,8 @@ const ERROR_MESSAGES = {
 const CALL_NOTICES = {
   mic_insecure: 'Microphone requires HTTPS. Access HA via https:// to use two-way audio.',
   mic_denied: 'Microphone access was denied.',
+  call_over: 'The call is over.',
+  video_elsewhere: 'The video was opened on another screen.',
 };
 
 // The idle poster is the camera's last frame behind the video. Each signature
@@ -1448,6 +1450,16 @@ class BticinoIntercomCard extends HTMLElement {
       maxReconnects: this._maxRetries,
       onState: (session) => {
         if (this._session === session) this._onCallState(session);
+      },
+      canReconnect: () => this._ringData?.camera_entity_id !== this._callEntity,
+      onEnded: (key) => {
+        if (this._session !== call) return;
+        if (key) call.onNotice(key);
+        // hanging up forgets the ring on screen, and this one still waits
+        const ring = this._ringData;
+        this._ringData = null;
+        this._hangUp();
+        if (ring) this._showRingOverlay(ring);
       },
       // a notice is something to read, not a failure: the call stays live,
       // and one that lands after the hang-up belongs to a call that is over

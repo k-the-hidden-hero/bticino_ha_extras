@@ -372,11 +372,11 @@ for (const connected of [false, true]) {
       assert.equal(call._signalTimer, null, 'SDP signaling has already finished');
       assert.equal(call.state, connected ? CALL_STATE.LIVE : CALL_STATE.CONNECTING);
 
-      subscription.callback({ type: 'error', code: 'terminate', message: 'terminate' });
+      subscription.callback({ type: 'error', code: 'terminate', message: 'Max number of peers reached' });
       await settle();
 
       assert.equal(call.state, CALL_STATE.ERROR);
-      assert.equal(call.error, 'terminate');
+      assert.equal(call.error, 'Max number of peers reached');
       assert.ok(peer.closed);
       assert.ok(subscription.unsubscribed);
       assert.ok(track.stopped);
@@ -385,13 +385,52 @@ for (const connected of [false, true]) {
       subscription.callback({ type: 'error', message: 'duplicate' });
       await settle();
       assert.equal(failures, 1);
-      assert.equal(call.error, 'terminate');
+      assert.equal(call.error, 'Max number of peers reached');
     } finally {
       call.stop();
       microphone = () => Promise.resolve(new FakeStream([new FakeTrack('audio')]));
     }
   });
 }
+
+for (const [code, message, notice] of [
+  ['call_ended', 'The call is over', 'call_over'],
+  ['terminate', 'terminate', 'call_over'],
+  ['replaced', 'The video was opened on another screen', 'video_elsewhere'],
+]) {
+  test(`a call that is over (${code}) is not a failed one`, async () => {
+    const hass = fakeHass();
+    const ended = [];
+    const call = newCall(hass, { onEnded: (key) => ended.push(key) });
+    const started = call.start();
+    const subscription = await answer(hass, 'session-1');
+    await started;
+    peers.at(-1).becomes('connected');
+
+    subscription.callback({ type: 'error', code, message });
+    await settle();
+
+    assert.deepEqual(ended, [notice]);
+    assert.equal(call.state, CALL_STATE.CLOSED);
+    assert.equal(call.error, null);
+    assert.ok(subscription.unsubscribed, 'the device has its peer slot back');
+  });
+}
+
+test('a view that drops while the bell rings does not come back by itself', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hass = fakeHass();
+  const ended = [];
+  const call = newCall(hass, { canReconnect: () => false, onEnded: (key) => ended.push(key) });
+  call._micStream = null;
+  call.stream = new FakeStream();
+  call._scheduleReconnect();
+  assert.equal(call.state, CALL_STATE.RECONNECTING);
+  t.mock.timers.tick(2000);
+
+  assert.deepEqual(ended, [undefined], 'back to rest, with nothing to explain');
+  assert.equal(hass.subscriptions.length, 0, 'an offer now would answer the visitor');
+});
 
 test('a subscription rejected after the answer still fails the current call', async () => {
   const pending = deferred();
