@@ -1789,7 +1789,7 @@ var BticinoIntercomCard = class extends HTMLElement {
       onState: (session) => {
         if (this._session === session) this._onCallState(session);
       },
-      canReconnect: () => this._ringData?.camera_entity_id !== this._callEntity,
+      canReconnect: () => !this._ringsAt(this._callEntity),
       onEnded: (key) => {
         if (this._session !== call) return;
         if (key) call.onNotice(key);
@@ -2066,6 +2066,13 @@ var BticinoIntercomCard = class extends HTMLElement {
     }
     return sensors;
   }
+  /** Whether the bell rings at an entrance, other than for the call answered here. */
+  _ringsAt(cameraId) {
+    const sensor = this._ringingSensors().find(({ camera, state }) => camera === cameraId && state.state === "on");
+    if (!sensor) return this._ringData?.camera_entity_id === cameraId;
+    const session = sensor.state.attributes.ringing?.session_id;
+    return !session || session !== this._answeredRingSessionId;
+  }
   _sameRing(a, b) {
     return a && b && a.sensor_id === b.sensor_id && a.started === b.started && (!a.session_id || !b.session_id || a.session_id === b.session_id);
   }
@@ -2121,7 +2128,7 @@ var BticinoIntercomCard = class extends HTMLElement {
       this._showRingOverlay(data);
     } else if (data.type === "end") {
       if (data.session_id && data.session_id === this._answeredRingSessionId && this._state === STATE.LIVE) {
-        this._hangUp();
+        this._session?.onEnded("call_over");
       }
       const sensorRing = this._lastSensorRing;
       if (data.session_id && data.session_id === sensorRing?.session_id) {
@@ -2204,13 +2211,16 @@ var BticinoIntercomCard = class extends HTMLElement {
     this._startCall();
   }
   _rejectIncomingCall() {
-    const camera = this._ringData?.camera_entity_id;
+    const { camera_entity_id: camera, session_id } = this._ringData || {};
     this._ignoreCurrentRing();
     this._clearRingState();
     this._collapseIfIdle();
     const entryId = this._getConfigEntryId(camera);
     if (entryId && this._hass) {
-      this._hass.callService("bticino_intercom", "reject_call", { entry_id: entryId });
+      this._hass.callService("bticino_intercom", "reject_call", {
+        entry_id: entryId,
+        ...session_id && { session_id }
+      });
     }
   }
   _dismissIncomingCall() {
@@ -2222,6 +2232,7 @@ var BticinoIntercomCard = class extends HTMLElement {
     const camIdx = this._config.intercoms.findIndex((ic) => ic.camera === eventData.camera_entity_id);
     if (!this._playing && camIdx >= 0 && camIdx !== this._activeIndex) {
       this._activeIndex = camIdx;
+      this._render();
     }
     this._ringData = eventData;
     this._lastSensorRing = eventData.sensor_id ? eventData : null;
@@ -5158,8 +5169,9 @@ var Bticino100xCard = class extends HTMLElement {
     this._call("light", "toggle", { entity_id: entityId });
   }
   _reject() {
+    const session_id = this._status().ring?.session;
     if (this._stream) this._stopStream();
-    this._call(DOMAIN2, "reject_call", {});
+    this._call(DOMAIN2, "reject_call", session_id ? { session_id } : {});
   }
   _openMoreInfo(entityId) {
     if (!entityId) return;

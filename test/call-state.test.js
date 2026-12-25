@@ -155,6 +155,16 @@ test('the card goes back to rest when its call is over, and says why', (t) => {
   assert.equal(notices.length, 1, 'a call already closed has nothing more to say');
 });
 
+test('a reject names the ring on screen', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  card.hass = hassWith('on');
+  const calls = [];
+  card._call = (...args) => calls.push(args);
+  card._reject();
+  assert.deepEqual(calls, [['bticino_intercom', 'reject_call', { session_id: 'ring-1' }]]);
+});
+
 test('a new ring at another entrance updates the existing Answer button target', (t) => {
   const card = makeCard();
   t.after(() => card.remove());

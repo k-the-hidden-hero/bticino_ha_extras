@@ -2653,9 +2653,11 @@ class Bticino100xCard extends HTMLElement {
   }
 
   _reject() {
+    // two entrances can ring together: name the one on screen
+    const session_id = this._status().ring?.session;
     // the service sends a terminate, which tears the session down anyway
     if (this._stream) this._stopStream();
-    this._call(DOMAIN, 'reject_call', {});
+    this._call(DOMAIN, 'reject_call', session_id ? { session_id } : {});
   }
 
   _openMoreInfo(entityId) {
