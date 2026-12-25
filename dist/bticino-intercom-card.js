@@ -5175,7 +5175,8 @@ var Bticino100xCard = class extends HTMLElement {
         icon: action.icon || stateObj?.attributes.icon || "mdi:gesture-tap-button",
         text: action.name || entityOwnName(hass, action.entity) || action.entity,
         variant: ACTIVE_STATES.has(stateObj?.state) ? "tonal" : "",
-        disabled: !hasValue(stateObj),
+        // a button or a scene stays "unknown" until its first use
+        disabled: !stateObj || stateObj.state === "unavailable",
         action: () => this._runAction(action, domain)
       };
     });
