@@ -226,6 +226,8 @@ const ERROR_MESSAGES = {
 const CALL_NOTICES = {
   mic_insecure: 'Microphone requires HTTPS. Access HA via https:// to use two-way audio.',
   mic_denied: 'Microphone access was denied.',
+  call_over: 'The call is over.',
+  video_elsewhere: 'The video was opened on another screen.',
 };
 
 // The idle poster is the camera's last frame behind the video. Each signature
@@ -1449,6 +1451,16 @@ class BticinoIntercomCard extends HTMLElement {
       onState: (session) => {
         if (this._session === session) this._onCallState(session);
       },
+      canReconnect: () => !this._ringsAt(this._callEntity),
+      onEnded: (key) => {
+        if (this._session !== call) return;
+        if (key) call.onNotice(key);
+        // hanging up forgets the ring on screen, and this one still waits
+        const ring = this._ringData;
+        this._ringData = null;
+        this._hangUp();
+        if (ring) this._showRingOverlay(ring);
+      },
       // a notice is something to read, not a failure: the call stays live,
       // and one that lands after the hang-up belongs to a call that is over
       onNotice: (key) => {
@@ -1759,6 +1771,14 @@ class BticinoIntercomCard extends HTMLElement {
     return sensors;
   }
 
+  /** Whether the bell rings at an entrance, other than for the call answered here. */
+  _ringsAt(cameraId) {
+    const sensor = this._ringingSensors().find(({ camera, state }) => camera === cameraId && state.state === 'on');
+    if (!sensor) return this._ringData?.camera_entity_id === cameraId;
+    const session = sensor.state.attributes.ringing?.session_id;
+    return !session || session !== this._answeredRingSessionId;
+  }
+
   _sameRing(a, b) {
     return (
       a &&
@@ -1830,7 +1850,7 @@ class BticinoIntercomCard extends HTMLElement {
       this._showRingOverlay(data);
     } else if (data.type === 'end') {
       if (data.session_id && data.session_id === this._answeredRingSessionId && this._state === STATE.LIVE) {
-        this._hangUp();
+        this._session?.onEnded('call_over');
       }
       const sensorRing = this._lastSensorRing;
       if (data.session_id && data.session_id === sensorRing?.session_id) {
@@ -1927,13 +1947,16 @@ class BticinoIntercomCard extends HTMLElement {
   }
 
   _rejectIncomingCall() {
-    const camera = this._ringData?.camera_entity_id;
+    const { camera_entity_id: camera, session_id } = this._ringData || {};
     this._ignoreCurrentRing();
     this._clearRingState();
     this._collapseIfIdle();
     const entryId = this._getConfigEntryId(camera);
     if (entryId && this._hass) {
-      this._hass.callService('bticino_intercom', 'reject_call', { entry_id: entryId });
+      this._hass.callService('bticino_intercom', 'reject_call', {
+        entry_id: entryId,
+        ...(session_id && { session_id }),
+      });
     }
   }
 
@@ -1947,6 +1970,8 @@ class BticinoIntercomCard extends HTMLElement {
     const camIdx = this._config.intercoms.findIndex((ic) => ic.camera === eventData.camera_entity_id);
     if (!this._playing && camIdx >= 0 && camIdx !== this._activeIndex) {
       this._activeIndex = camIdx;
+      // the door buttons on screen must be the ones of this entrance
+      this._render();
     }
 
     this._ringData = eventData;

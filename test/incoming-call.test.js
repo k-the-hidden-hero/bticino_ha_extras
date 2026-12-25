@@ -26,6 +26,8 @@ globalThis.Audio = class {
 
 await import(pathToFileURL(process.env.CARD_FILE || path.resolve('src/bticino-intercom-card.js')).href);
 
+const { BticinoCallSession } = await import(pathToFileURL(path.resolve('src/shared/webrtc.js')).href);
+
 const CONFIG = {
   intercoms: [
     { name: 'Front', camera: 'camera.front', actions: [{ entity: 'lock.front', service: 'lock.unlock' }] },
@@ -494,14 +496,13 @@ test('answering starts the selected call only once and ignores state updates unt
 });
 
 for (const button of ['call-overlay', 'call-pill']) {
-  test(`the ${button} button answers the selected ring and keeps its identity`, async () => {
+  test(`the ${button} button answers the selected ring and keeps its identity`, async (t) => {
     const hass = makeHass({ admin: true });
     ring(hass);
     const card = makeCard(hass);
-    let starts = 0;
-    card._connect = () => starts++;
+    const start = t.mock.method(BticinoCallSession.prototype, 'start', () => {});
     card.shadowRoot.getElementById(button).click();
-    assert.equal(starts, 1);
+    assert.equal(start.mock.callCount(), 1);
     assert.equal(card._callEntity, 'camera.front');
     assert.equal(card._answeredRingSessionId, 'call-1');
     assert.equal(card._ringData, null);
@@ -610,6 +611,76 @@ test('ringing during live view keeps its media and shows the overlay and rington
   card._session = null;
 });
 
+test('a live view that is over goes back to rest and leaves the ring on screen', (t) => {
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  const hass = makeHass();
+  const card = makeCard(hass);
+  const notices = [];
+  card.addEventListener('hass-notification', (event) => notices.push(event.detail.message));
+  card._startCall();
+  const session = card._session;
+  assert.equal(session.canReconnect(), true);
+
+  ring(hass);
+  card.hass = { ...hass };
+  assert.equal(session.canReconnect(), false, 'coming back now would answer the ring');
+  session.onEnded('video_elsewhere');
+
+  assert.equal(card._playing, false);
+  assert.equal(card._session, null);
+  assert.ok(incoming(card), 'somebody is still at the door');
+  assert.ok(card.shadowRoot.getElementById('ring-answer'));
+  assert.deepEqual(notices, ['The video was opened on another screen.']);
+});
+
+test('when a live view ends, the ring at the other entrance opens its own door', (t) => {
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  const hass = makeHass();
+  const card = makeCard(hass);
+  card._startCall();
+  const session = card._session;
+  ring(hass, 'gate');
+  card.hass = { ...hass };
+  session.onEnded('video_elsewhere');
+
+  assert.match(card.shadowRoot.querySelector('.content-name').textContent, /Gate/);
+  quiet(hass, 'gate');
+  card.hass = { ...hass };
+  card.shadowRoot.querySelector('[data-action-idx="0"]').click();
+  assert.deepEqual(hass.services.at(-1)[3], { entity_id: 'lock.gate' });
+  assert.match(card.shadowRoot.querySelector('.content-name').textContent, /Gate/);
+});
+
+test('a dropped view stays closed while the bell rings, and comes back once this card has answered', (t) => {
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  const hass = makeHass();
+  const card = makeCard(hass);
+  card._startCall();
+  ring(hass);
+  card.hass = { ...hass };
+  card._rejectIncomingCall();
+  assert.equal(card._session.canReconnect(), false, 'the reject may not have reached the intercom');
+
+  quiet(hass);
+  ring(hass, 'front', { session_id: 'call-2' }, '2026-11-15T10:02:00Z');
+  card.hass = { ...hass };
+  card._answerIncomingCall();
+  assert.equal(card._session.canReconnect(), true);
+});
+
+test('a reject names the ring on screen', () => {
+  const hass = makeHass();
+  ring(hass);
+  ring(hass, 'gate', { session_id: 'call-2' });
+  const card = makeCard(hass);
+  card._rejectIncomingCall();
+  assert.deepEqual(hass.services[0].slice(0, 3), [
+    'bticino_intercom',
+    'reject_call',
+    { entry_id: 'entry-home', session_id: 'call-1' },
+  ]);
+});
+
 test('a live media update does not fade the still-ringing overlay', () => {
   const hass = makeHass();
   ring(hass);
@@ -665,14 +736,16 @@ test('answering while already viewing the ringing entrance opens a fresh session
   assert.equal(incoming(card), false);
 });
 
-test('a real media-end event hangs up an answered call, while an unrelated end leaves it open', async () => {
+test('a real media-end event hangs up an answered call, while an unrelated end leaves it open', async (t) => {
   const hass = makeHass({ admin: true });
   ring(hass);
   const card = makeCard(hass);
   let stopped = 0;
-  card._connect = () => {};
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
   card.shadowRoot.getElementById('ring-answer').click();
-  card._session = { entityId: 'camera.front', stop: () => stopped++ };
+  card._session.stop = () => stopped++;
+  const notices = [];
+  card.addEventListener('hass-notification', (event) => notices.push(event.detail.message));
   card._state = 'live';
   await settle();
   hass.callbacks[0]({ data: { type: 'end', session_id: 'other-call' } });
@@ -680,6 +753,7 @@ test('a real media-end event hangs up an answered call, while an unrelated end l
   hass.callbacks[0]({ data: { type: 'end', session_id: 'call-1' } });
   assert.equal(stopped, 1);
   assert.equal(card._playing, false);
+  assert.equal(notices.length, 1, 'the screen says that the call is over');
 });
 
 test('an admin subscription failure is handled once, while sensor restoration still works', async () => {

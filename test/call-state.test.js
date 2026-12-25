@@ -20,6 +20,8 @@ window.customElements.define('home-assistant', class extends window.HTMLElement 
 const cardFile = process.env.CARD_FILE || path.resolve('src/bticino-100x-card.js');
 await import(pathToFileURL(cardFile).href);
 
+const { BticinoCallSession } = await import(pathToFileURL(path.resolve('src/shared/webrtc.js')).href);
+
 const DEVICE = 'bridge-device';
 
 function hassWith(doorbell, session = 'ring-1') {
@@ -126,6 +128,41 @@ test('a same-entrance ring during live view remains answerable and replaces the 
   card.hass = hassWith('off');
   card._buttonNodes.live.node.click();
   assert.equal(card.dataset.call, 'idle');
+});
+
+test('the card goes back to rest when its call is over, and says why', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  delete card._startStream;
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  const notices = [];
+  card.addEventListener('hass-notification', (event) => notices.push(event.detail.message));
+  card.hass = hassWith('off');
+  card._buttonNodes.live.node.click();
+  const session = card._session;
+  assert.equal(card.dataset.call, 'talking');
+
+  card.hass = hassWith('on');
+  assert.equal(session.canReconnect(), false, 'coming back now would answer the ring');
+  card.hass = hassWith('off');
+  assert.equal(session.canReconnect(), true);
+
+  session.onEnded('video_elsewhere');
+  assert.equal(card.dataset.call, 'idle');
+  assert.equal(card._root.stream.hidden, true);
+  assert.deepEqual(notices, ['The video was opened on another screen']);
+  session.onEnded('call_over');
+  assert.equal(notices.length, 1, 'a call already closed has nothing more to say');
+});
+
+test('a reject names the ring on screen', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  card.hass = hassWith('on');
+  const calls = [];
+  card._call = (...args) => calls.push(args);
+  card._reject();
+  assert.deepEqual(calls, [['bticino_intercom', 'reject_call', { session_id: 'ring-1' }]]);
 });
 
 test('a new ring at another entrance updates the existing Answer button target', (t) => {
