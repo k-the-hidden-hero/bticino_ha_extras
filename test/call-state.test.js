@@ -380,3 +380,19 @@ test('a refused autoplay mutes the player and offers the pill', async (t) => {
   assert.equal(card._root.audio.muted, false);
   assert.equal(card._autoplayBlocked, false);
 });
+
+test('the card can be told to keep a call when the phone shows another app', (t) => {
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  const card = makeCard();
+  t.after(() => card.remove());
+  delete card._startStream;
+  card.hass = hassWith('off');
+  for (const [config, expected] of [
+    [{}, true],
+    [{ hang_up_in_background: false }, false],
+  ]) {
+    card.setConfig({ type: 'custom:bticino-100x-card', device_id: DEVICE, ...config });
+    card._startStream('camera.gate', 'video');
+    assert.equal(card._session.hangUpInBackground, expected);
+  }
+});

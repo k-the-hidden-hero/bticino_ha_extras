@@ -27,6 +27,8 @@ var RECONNECT_DELAY = 2e3;
 var MAX_RECONNECTS = 3;
 var AUDIO_RTP_WAIT = 1200;
 var AUDIO_RTP_POLL = 75;
+var LOCAL_CANDIDATE_DELAY = 2e3;
+var BACKGROUND_GRACE = 2e3;
 async function waitForOutgoingAudio(pc, isCurrent) {
   let timer;
   let expired = false;
@@ -63,6 +65,7 @@ var BticinoCallSession = class {
     autoMic = true,
     maxReconnects = MAX_RECONNECTS,
     canReconnect = () => true,
+    hangUpInBackground = true,
     onState,
     onEnded,
     onNotice
@@ -73,6 +76,7 @@ var BticinoCallSession = class {
     this.autoMic = autoMic !== false;
     this.maxReconnects = maxReconnects;
     this.canReconnect = canReconnect;
+    this.hangUpInBackground = hangUpInBackground;
     this.onState = onState || (() => {
     });
     this.onEnded = onEnded || (() => {
@@ -98,6 +102,7 @@ var BticinoCallSession = class {
     return this._wanted && attempt === this._attempt;
   }
   async start() {
+    if (this.hangUpInBackground) this._watchBackground();
     this._audioCtx = new AudioContext();
     if (this.autoMic && window.isSecureContext && navigator.mediaDevices?.getUserMedia) {
       let microphone = null;
@@ -113,6 +118,29 @@ var BticinoCallSession = class {
       this._micStream = microphone;
     }
     if (this._wanted) await this._connect();
+  }
+  /**
+   * Hangs up when the phone shows another app: nothing removes the card then,
+   * and the device goes on streaming to nobody. A desktop is left alone, where
+   * people talk with the page behind another window. The Companion app on iOS
+   * only sends `blur`, which also comes while the page stays on screen.
+   */
+  _watchBackground() {
+    if (!window.matchMedia?.("(pointer: coarse)").matches) return;
+    let timer;
+    const check = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (document.visibilityState === "hidden") this._end();
+      }, BACKGROUND_GRACE);
+    };
+    window.addEventListener("blur", check);
+    document.addEventListener("visibilitychange", check);
+    this._unwatchBackground = () => {
+      clearTimeout(timer);
+      window.removeEventListener("blur", check);
+      document.removeEventListener("visibilitychange", check);
+    };
   }
   async _connect() {
     this._attempt += 1;
@@ -167,8 +195,16 @@ var BticinoCallSession = class {
           sdpMLineIndex: event.candidate.sdpMLineIndex,
           sdpMid: event.candidate.sdpMid
         };
-        if (this._sessionId) this._sendCandidate(candidate);
-        else this._pendingCandidates.push(candidate);
+        const send = () => {
+          if (this._sessionId) this._sendCandidate(candidate);
+          else this._pendingCandidates.push(candidate);
+        };
+        if (!candidate.candidate.includes(".local ")) send();
+        else {
+          setTimeout(() => {
+            if (this._current(attempt) && this._pc?.connectionState !== "connected") send();
+          }, LOCAL_CANDIDATE_DELAY);
+        }
       };
       const offer = await this._pc.createOffer();
       if (!this._current(attempt)) return;
@@ -411,6 +447,7 @@ var BticinoCallSession = class {
   /** Lets go of everything the call holds: device slot, microphone, audio. */
   _teardown() {
     this._wanted = false;
+    this._unwatchBackground?.();
     this._attempt += 1;
     if (this._reconnectTimer) {
       clearTimeout(this._reconnectTimer);
@@ -507,6 +544,7 @@ var VERSION = "2026.12.5";
  *       actions: []
  *   max_actions: 4
  *   auto_mic: true
+ *   hang_up_in_background: true
  *   ignore_ssl_warning: false
  *
  * @license MIT
@@ -1275,6 +1313,7 @@ var BticinoIntercomCard = class extends HTMLElement {
       })),
       max_actions: config.max_actions ?? 4,
       auto_mic: config.auto_mic ?? true,
+      hang_up_in_background: config.hang_up_in_background ?? true,
       ignore_ssl_warning: config.ignore_ssl_warning ?? false,
       action_layout: config.action_layout || "fill",
       title: config.title || null
@@ -1785,6 +1824,7 @@ var BticinoIntercomCard = class extends HTMLElement {
       wantsVideo: this._callWantsVideo,
       // this card asks for the microphone up front only when told to
       autoMic: !!this._config?.auto_mic,
+      hangUpInBackground: !!this._config?.hang_up_in_background,
       maxReconnects: this._maxRetries,
       onState: (session) => {
         if (this._session === session) this._onCallState(session);
@@ -2439,6 +2479,7 @@ var BticinoIntercomCardEditor = class extends HTMLElement {
       title: config.title || "",
       action_layout: config.action_layout || "fill",
       auto_mic: config.auto_mic ?? true,
+      hang_up_in_background: config.hang_up_in_background ?? true,
       ignore_ssl_warning: config.ignore_ssl_warning ?? false,
       max_actions: config.max_actions ?? 4,
       intercoms: (config.intercoms || []).map((ic) => ({
@@ -2462,6 +2503,7 @@ var BticinoIntercomCardEditor = class extends HTMLElement {
     if (!cfg.title) delete cfg.title;
     if (cfg.action_layout === "fill") delete cfg.action_layout;
     if (cfg.auto_mic === true) delete cfg.auto_mic;
+    if (cfg.hang_up_in_background === true) delete cfg.hang_up_in_background;
     if (cfg.ignore_ssl_warning === false) delete cfg.ignore_ssl_warning;
     if (cfg.max_actions === 4) delete cfg.max_actions;
     cfg.intercoms = cfg.intercoms.map((ic) => {
@@ -2516,6 +2558,10 @@ var BticinoIntercomCardEditor = class extends HTMLElement {
             <ha-switch id="ed-auto-mic"></ha-switch>
           </div>
           <div class="toggle-row">
+            <span class="toggle-label">Hang up when the phone shows another app</span>
+            <ha-switch id="ed-hang-up-in-background"></ha-switch>
+          </div>
+          <div class="toggle-row">
             <span class="toggle-label">Ignore SSL warning</span>
             <ha-switch id="ed-ignore-ssl"></ha-switch>
           </div>
@@ -2533,6 +2579,7 @@ var BticinoIntercomCardEditor = class extends HTMLElement {
     $("ed-layout").value = c.action_layout;
     $("ed-max-actions").value = String(c.max_actions);
     $("ed-auto-mic").checked = c.auto_mic;
+    $("ed-hang-up-in-background").checked = c.hang_up_in_background;
     $("ed-ignore-ssl").checked = c.ignore_ssl_warning;
     this._renderIntercoms();
     this._bindEditorEvents();
@@ -2688,6 +2735,10 @@ var BticinoIntercomCardEditor = class extends HTMLElement {
     });
     $("ed-auto-mic")?.addEventListener("change", (e) => {
       this._config.auto_mic = e.target.checked;
+      this._fire();
+    });
+    $("ed-hang-up-in-background")?.addEventListener("change", (e) => {
+      this._config.hang_up_in_background = e.target.checked;
       this._fire();
     });
     $("ed-ignore-ssl")?.addEventListener("change", (e) => {
@@ -3080,6 +3131,7 @@ var EDITOR_LABELS = {
     show_tabs: "One tab per entrance",
     actions: "Extra buttons (entity, name, icon, service)",
     auto_answer: "Answer from notification links",
+    hang_up_in_background: "Hang up when the phone shows another app",
     appearance: "Appearance",
     entities: "Entities",
     camera_entity: "Live camera",
@@ -3104,6 +3156,7 @@ var EDITOR_LABELS = {
     show_tabs: "Una scheda per ogni ingresso",
     actions: "Pulsanti aggiuntivi (entity, name, icon, service)",
     auto_answer: "Rispondi dai link delle notifiche",
+    hang_up_in_background: "Riaggancia quando il telefono mostra un’altra app",
     appearance: "Aspetto",
     entities: "Entità",
     camera_entity: "Telecamera live",
@@ -4127,6 +4180,7 @@ var DEFAULTS = {
   layout: "compact",
   color: "blue",
   auto_answer: true,
+  hang_up_in_background: true,
   show_tabs: true,
   show_badges: true,
   show_controls: true,
@@ -4963,6 +5017,7 @@ var Bticino100xCard = class extends HTMLElement {
       entityId,
       // the indoor monitor has no camera, so Call Home stays voice only
       wantsVideo: mode === "video",
+      hangUpInBackground: this._config.hang_up_in_background,
       onState: () => {
         if (this._session === session && this._root) this._syncStream();
       },
@@ -5362,7 +5417,8 @@ var editorSchema = (hass, config) => [
       { name: "show_controls", selector: { boolean: {} } },
       { name: "show_history", selector: { boolean: {} } },
       { name: "show_tabs", selector: { boolean: {} } },
-      { name: "auto_answer", selector: { boolean: {} } }
+      { name: "auto_answer", selector: { boolean: {} } },
+      { name: "hang_up_in_background", selector: { boolean: {} } }
     ]
   },
   {
