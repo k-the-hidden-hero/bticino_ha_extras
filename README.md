@@ -114,6 +114,7 @@ intercoms:
 | `intercoms[].actions` | No | Quick action buttons (entity + service) |
 | `max_actions` | No | Max visible actions before overflow menu (default: 4) |
 | `auto_mic` | No | Auto-enable microphone on call start (default: true) |
+| `hang_up_in_background` | No | On a phone or a tablet, hang up two seconds after another app or the lock screen covers Home Assistant (default: true). Turn it off for a wall tablet that has to keep the call |
 
 **Features:**
 
@@ -159,7 +160,8 @@ the card working. Everything else is optional:
 | `color` | `blue` | Accent while ringing or in a call |
 | `show_badges`, `show_controls`, `show_history` | `true` | Sections of the card |
 | `show_tabs` | `true` | One tab per entrance, shown only when the home has more than one |
-| `actions` | - | Extra buttons for anything the integration does not own: a list of `{ entity, name?, icon?, service? }` |
+| `actions` | - | Extra buttons for anything the integration does not own: a list of `{ entity, name?, icon?, service? }`. When no lock opens your street door, this is where the integration's **Open calling entrance** button goes |
+| `hang_up_in_background` | `true` | On a phone or a tablet, hang up two seconds after another app or the lock screen covers Home Assistant. Turn it off for a wall tablet that has to keep the call |
 | `auto_answer` | `true` | Pick the call up when a notification links to the dashboard with `?answer=` |
 
 With more than one external unit, the card pairs each doorbell with the camera of the same module

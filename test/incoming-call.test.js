@@ -812,3 +812,15 @@ test('removal stops the ringtone and a reattached card restores the still-ringin
   document.body.appendChild(card);
   assert.ok(incoming(card));
 });
+
+test('the card can be told to keep a call when the phone shows another app', (t) => {
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  for (const [config, expected] of [
+    [{}, true],
+    [{ hang_up_in_background: false }, false],
+  ]) {
+    const card = makeCard(makeHass(), { ...CONFIG, ...config });
+    card._startCall();
+    assert.equal(card._session.hangUpInBackground, expected);
+  }
+});

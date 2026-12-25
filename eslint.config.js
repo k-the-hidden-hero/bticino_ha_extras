@@ -47,6 +47,8 @@ export default [
         process: 'readonly',
         structuredClone: 'readonly',
         globalThis: 'readonly',
+        Event: 'readonly',
+        EventTarget: 'readonly',
       },
     },
   },

@@ -53,6 +53,8 @@ const RECONNECT_DELAY = 2000;
 const MAX_RECONNECTS = 3;
 const AUDIO_RTP_WAIT = 1200;
 const AUDIO_RTP_POLL = 75;
+const LOCAL_CANDIDATE_DELAY = 2000;
+const BACKGROUND_GRACE = 2000;
 
 /** Give the device a chance to receive audio RTP before taking a ring off hold. */
 async function waitForOutgoingAudio(pc, isCurrent) {
@@ -98,6 +100,7 @@ export class BticinoCallSession {
       autoMic = true,
       maxReconnects = MAX_RECONNECTS,
       canReconnect = () => true,
+      hangUpInBackground = true,
       onState,
       onEnded,
       onNotice,
@@ -113,6 +116,7 @@ export class BticinoCallSession {
     // an offer sent while the bell rings answers the visitor, so only the card
     // knows whether a view that dropped may come back by itself
     this.canReconnect = canReconnect;
+    this.hangUpInBackground = hangUpInBackground;
     this.onState = onState || (() => {});
     // nothing went wrong, so the card goes back to rest instead of showing an
     // error; the notice says why, if there is something to say
@@ -143,6 +147,7 @@ export class BticinoCallSession {
   }
 
   async start() {
+    if (this.hangUpInBackground) this._watchBackground();
     this._audioCtx = new AudioContext();
     // Asking once up front means the first words are not lost to a prompt.
     if (this.autoMic && window.isSecureContext && navigator.mediaDevices?.getUserMedia) {
@@ -161,6 +166,30 @@ export class BticinoCallSession {
       this._micStream = microphone;
     }
     if (this._wanted) await this._connect();
+  }
+
+  /**
+   * Hangs up when the phone shows another app: nothing removes the card then,
+   * and the device goes on streaming to nobody. A desktop is left alone, where
+   * people talk with the page behind another window. The Companion app on iOS
+   * only sends `blur`, which also comes while the page stays on screen.
+   */
+  _watchBackground() {
+    if (!window.matchMedia?.('(pointer: coarse)').matches) return;
+    let timer;
+    const check = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (document.visibilityState === 'hidden') this._end();
+      }, BACKGROUND_GRACE);
+    };
+    window.addEventListener('blur', check);
+    document.addEventListener('visibilitychange', check);
+    this._unwatchBackground = () => {
+      clearTimeout(timer);
+      window.removeEventListener('blur', check);
+      document.removeEventListener('visibilitychange', check);
+    };
   }
 
   async _connect() {
@@ -219,8 +248,18 @@ export class BticinoCallSession {
           sdpMLineIndex: event.candidate.sdpMLineIndex,
           sdpMid: event.candidate.sdpMid,
         };
-        if (this._sessionId) this._sendCandidate(candidate);
-        else this._pendingCandidates.push(candidate);
+        const send = () => {
+          if (this._sessionId) this._sendCandidate(candidate);
+          else this._pendingCandidates.push(candidate);
+        };
+        // Outside the home nobody can resolve these names, and the device
+        // spends seconds on them before it tries the addresses that work.
+        if (!candidate.candidate.includes('.local ')) send();
+        else {
+          setTimeout(() => {
+            if (this._current(attempt) && this._pc?.connectionState !== 'connected') send();
+          }, LOCAL_CANDIDATE_DELAY);
+        }
       };
 
       const offer = await this._pc.createOffer();
@@ -502,6 +541,7 @@ export class BticinoCallSession {
   /** Lets go of everything the call holds: device slot, microphone, audio. */
   _teardown() {
     this._wanted = false;
+    this._unwatchBackground?.();
     // anything still awaiting a reply belongs to an attempt that is over
     this._attempt += 1;
     if (this._reconnectTimer) {

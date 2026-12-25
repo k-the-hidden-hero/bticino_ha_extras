@@ -628,3 +628,110 @@ test('reacquireMic stops the previous track and binds a fresh microphone track',
   call.stop();
   microphone = () => Promise.resolve(new FakeStream([new FakeTrack('audio')]));
 });
+
+/** The page as the card sees it on a phone, or on a desktop. */
+function page(t, { touch = true } = {}) {
+  const [oldWindow, oldDocument] = [globalThis.window, globalThis.document];
+  globalThis.window = Object.assign(new EventTarget(), {
+    isSecureContext: true,
+    matchMedia: () => ({ matches: touch }),
+  });
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  t.after(() => {
+    globalThis.window = oldWindow;
+    globalThis.document = oldDocument;
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  return {
+    leave(target, event) {
+      document.visibilityState = 'hidden';
+      globalThis[target].dispatchEvent(new Event(event));
+    },
+  };
+}
+
+for (const [target, event] of [
+  ['window', 'blur'], // all that the Companion app sends on iOS
+  ['document', 'visibilitychange'],
+]) {
+  test(`a phone that shows another app hangs up (${event})`, async (t) => {
+    const { leave } = page(t);
+    const ended = [];
+    const call = newCall(fakeHass(), { autoMic: false, onEnded: (key) => ended.push(key) });
+    call.start();
+    leave(target, event);
+    t.mock.timers.tick(1900);
+    assert.deepEqual(ended, [], 'a glance at something else is not the end of the call');
+    t.mock.timers.tick(200);
+    assert.deepEqual(ended, [undefined]);
+    assert.equal(call.state, CALL_STATE.CLOSED);
+  });
+}
+
+test('whoever comes back at once is still in the call', async (t) => {
+  const { leave } = page(t);
+  const call = newCall(fakeHass(), { autoMic: false });
+  call.start();
+  leave('document', 'visibilitychange');
+  t.mock.timers.tick(1000);
+  document.visibilityState = 'visible';
+  t.mock.timers.tick(5000);
+  assert.notEqual(call.state, CALL_STATE.CLOSED);
+  call.stop();
+});
+
+for (const [name, touch, options] of [
+  ['a desktop keeps the call behind another window', false, {}],
+  ['a card told not to keeps the call', true, { hangUpInBackground: false }],
+]) {
+  test(name, async (t) => {
+    const { leave } = page(t, { touch });
+    const call = newCall(fakeHass(), { autoMic: false, ...options });
+    call.start();
+    leave('document', 'visibilitychange');
+    t.mock.timers.tick(5000);
+    assert.notEqual(call.state, CALL_STATE.CLOSED);
+    call.stop();
+  });
+}
+
+test('a call that is over no longer watches the page', async (t) => {
+  const { leave } = page(t);
+  const ended = [];
+  const call = newCall(fakeHass(), { autoMic: false, onEnded: (key) => ended.push(key) });
+  call.start();
+  leave('window', 'blur');
+  call.stop();
+  t.mock.timers.tick(5000);
+  leave('window', 'blur');
+  t.mock.timers.tick(5000);
+  assert.deepEqual(ended, []);
+});
+
+const candidatesOf = (hass) =>
+  hass.sent
+    .filter((message) => message.type === 'camera/webrtc/candidate')
+    .map((message) => message.candidate.candidate);
+const MDNS = 'candidate:1 1 udp 2113937151 0f3d.local 50000 typ host';
+const PUBLIC = 'candidate:2 1 udp 1677729535 203.0.113.7 50000 typ srflx';
+
+for (const [name, state, expected] of [
+  ['names of the home network are sent last', 'checking', [PUBLIC, MDNS]],
+  ['and not at all once the call is connected', 'connected', [PUBLIC]],
+]) {
+  test(name, async (t) => {
+    const hass = fakeHass();
+    const call = newCall(hass, { autoMic: false });
+    call.start();
+    await answer(hass, 'session-1');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const pc = peers.at(-1);
+    for (const candidate of [MDNS, PUBLIC])
+      pc.onicecandidate({ candidate: { candidate, sdpMLineIndex: 0, sdpMid: '0' } });
+    assert.deepEqual(candidatesOf(hass), [PUBLIC]);
+    pc.connectionState = state;
+    t.mock.timers.tick(2000);
+    assert.deepEqual(candidatesOf(hass), expected);
+    call.stop();
+  });
+}

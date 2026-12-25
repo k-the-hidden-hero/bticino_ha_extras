@@ -37,6 +37,7 @@
  *       actions: []
  *   max_actions: 4
  *   auto_mic: true
+ *   hang_up_in_background: true
  *   ignore_ssl_warning: false
  *
  * @license MIT
@@ -852,6 +853,7 @@ class BticinoIntercomCard extends HTMLElement {
       })),
       max_actions: config.max_actions ?? 4,
       auto_mic: config.auto_mic ?? true,
+      hang_up_in_background: config.hang_up_in_background ?? true,
       ignore_ssl_warning: config.ignore_ssl_warning ?? false,
       action_layout: config.action_layout || 'fill',
       title: config.title || null,
@@ -1447,6 +1449,7 @@ class BticinoIntercomCard extends HTMLElement {
       wantsVideo: this._callWantsVideo,
       // this card asks for the microphone up front only when told to
       autoMic: !!this._config?.auto_mic,
+      hangUpInBackground: !!this._config?.hang_up_in_background,
       maxReconnects: this._maxRetries,
       onState: (session) => {
         if (this._session === session) this._onCallState(session);
@@ -2207,6 +2210,7 @@ class BticinoIntercomCardEditor extends HTMLElement {
       title: config.title || '',
       action_layout: config.action_layout || 'fill',
       auto_mic: config.auto_mic ?? true,
+      hang_up_in_background: config.hang_up_in_background ?? true,
       ignore_ssl_warning: config.ignore_ssl_warning ?? false,
       max_actions: config.max_actions ?? 4,
       intercoms: (config.intercoms || []).map((ic) => ({
@@ -2231,6 +2235,7 @@ class BticinoIntercomCardEditor extends HTMLElement {
     if (!cfg.title) delete cfg.title;
     if (cfg.action_layout === 'fill') delete cfg.action_layout;
     if (cfg.auto_mic === true) delete cfg.auto_mic;
+    if (cfg.hang_up_in_background === true) delete cfg.hang_up_in_background;
     if (cfg.ignore_ssl_warning === false) delete cfg.ignore_ssl_warning;
     if (cfg.max_actions === 4) delete cfg.max_actions;
     cfg.intercoms = cfg.intercoms.map((ic) => {
@@ -2287,6 +2292,10 @@ class BticinoIntercomCardEditor extends HTMLElement {
             <ha-switch id="ed-auto-mic"></ha-switch>
           </div>
           <div class="toggle-row">
+            <span class="toggle-label">Hang up when the phone shows another app</span>
+            <ha-switch id="ed-hang-up-in-background"></ha-switch>
+          </div>
+          <div class="toggle-row">
             <span class="toggle-label">Ignore SSL warning</span>
             <ha-switch id="ed-ignore-ssl"></ha-switch>
           </div>
@@ -2304,6 +2313,7 @@ class BticinoIntercomCardEditor extends HTMLElement {
     $('ed-layout').value = c.action_layout;
     $('ed-max-actions').value = String(c.max_actions);
     $('ed-auto-mic').checked = c.auto_mic;
+    $('ed-hang-up-in-background').checked = c.hang_up_in_background;
     $('ed-ignore-ssl').checked = c.ignore_ssl_warning;
 
     this._renderIntercoms();
@@ -2477,6 +2487,10 @@ class BticinoIntercomCardEditor extends HTMLElement {
     });
     $('ed-auto-mic')?.addEventListener('change', (e) => {
       this._config.auto_mic = e.target.checked;
+      this._fire();
+    });
+    $('ed-hang-up-in-background')?.addEventListener('change', (e) => {
+      this._config.hang_up_in_background = e.target.checked;
       this._fire();
     });
     $('ed-ignore-ssl')?.addEventListener('change', (e) => {

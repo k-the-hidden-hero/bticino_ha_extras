@@ -267,6 +267,7 @@ const EDITOR_LABELS = {
     show_tabs: 'One tab per entrance',
     actions: 'Extra buttons (entity, name, icon, service)',
     auto_answer: 'Answer from notification links',
+    hang_up_in_background: 'Hang up when the phone shows another app',
     appearance: 'Appearance',
     entities: 'Entities',
     camera_entity: 'Live camera',
@@ -292,6 +293,7 @@ const EDITOR_LABELS = {
     show_tabs: 'Una scheda per ogni ingresso',
     actions: 'Pulsanti aggiuntivi (entity, name, icon, service)',
     auto_answer: 'Rispondi dai link delle notifiche',
+    hang_up_in_background: 'Riaggancia quando il telefono mostra un’altra app',
     appearance: 'Aspetto',
     entities: 'Entità',
     camera_entity: 'Telecamera live',
@@ -1413,6 +1415,7 @@ const DEFAULTS = {
   layout: 'compact',
   color: 'blue',
   auto_answer: true,
+  hang_up_in_background: true,
   show_tabs: true,
   show_badges: true,
   show_controls: true,
@@ -2408,6 +2411,7 @@ class Bticino100xCard extends HTMLElement {
       entityId,
       // the indoor monitor has no camera, so Call Home stays voice only
       wantsVideo: mode === 'video',
+      hangUpInBackground: this._config.hang_up_in_background,
       onState: () => {
         if (this._session === session && this._root) this._syncStream();
       },
@@ -2593,7 +2597,8 @@ class Bticino100xCard extends HTMLElement {
           icon: action.icon || stateObj?.attributes.icon || 'mdi:gesture-tap-button',
           text: action.name || entityOwnName(hass, action.entity) || action.entity,
           variant: ACTIVE_STATES.has(stateObj?.state) ? 'tonal' : '',
-          disabled: !hasValue(stateObj),
+          // a button or a scene stays "unknown" until its first use
+          disabled: !stateObj || stateObj.state === 'unavailable',
           action: () => this._runAction(action, domain),
         };
       });
@@ -2880,6 +2885,7 @@ const editorSchema = (hass, config) => [
       { name: 'show_history', selector: { boolean: {} } },
       { name: 'show_tabs', selector: { boolean: {} } },
       { name: 'auto_answer', selector: { boolean: {} } },
+      { name: 'hang_up_in_background', selector: { boolean: {} } },
     ],
   },
   {
