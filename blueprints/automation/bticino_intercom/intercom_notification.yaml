@@ -202,10 +202,13 @@ action:
                   destructive: true
 
           # Wait briefly for snapshot to arrive, then update notification.
-          # A tap has cleared it already: the photo must not bring it back.
+          # A tap has cleared it already, and another ring has replaced it: the
+          # photo must not bring it back.
           - wait_for_trigger:
               - platform: event
-                event_type: mobile_app_notification_action
+                event_type:
+                  - mobile_app_notification_action
+                  - bticino_intercom_incoming_call
             timeout:
               seconds: 3
 
