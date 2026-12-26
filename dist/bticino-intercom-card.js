@@ -29,6 +29,13 @@ var AUDIO_RTP_WAIT = 1200;
 var AUDIO_RTP_POLL = 75;
 var LOCAL_CANDIDATE_DELAY = 2e3;
 var BACKGROUND_GRACE = 2e3;
+var DEVICE_H264 = "96";
+function withDeviceNumber(sdp) {
+  const h264 = sdp.match(/^a=fmtp:(\d+) .*packetization-mode=1/m)?.[1];
+  if (!h264) return sdp;
+  const swap = (number) => ({ [DEVICE_H264]: h264, [h264]: DEVICE_H264 })[number] ?? number;
+  return sdp.replace(/^m=video .*|^a=(?:rtpmap|fmtp|rtcp-fb):\d+|\bapt=\d+/gm, (text) => text.replace(/\d+/g, swap));
+}
 async function waitForOutgoingAudio(pc, isCurrent) {
   let timer;
   let expired = false;
@@ -208,7 +215,8 @@ var BticinoCallSession = class {
       };
       const offer = await this._pc.createOffer();
       if (!this._current(attempt)) return;
-      await this._pc.setLocalDescription(offer);
+      const changed = { type: "offer", sdp: withDeviceNumber(offer.sdp) };
+      await this._pc.setLocalDescription(changed).catch(() => this._pc.setLocalDescription(offer));
       if (!this._current(attempt)) return;
       await this._signal(this._pc.localDescription.sdp, attempt);
     } catch (err) {
@@ -4154,6 +4162,7 @@ dialog[open]::backdrop { opacity: 1; }
   * { animation-duration: 1ms !important; transition-duration: 1ms !important; }
 }
 `;
+var CALL_HOME_HOLD = 3e3;
 var DEVICE_WIDTH = { panel: 140, device: 260 };
 var AUTO_ANSWER_PARAM = "answer";
 var lastAutoAnswerUrl = null;
@@ -4872,17 +4881,20 @@ var Bticino100xCard = class extends HTMLElement {
       });
     }
     const calling = this._stream?.mode === "audio";
-    if (found.callHome && (calling || !status.ringing && !status.talking)) {
+    const busy = status.ringing || status.talking;
+    if (this._wasBusy && !busy) this._holdCallHome();
+    this._wasBusy = busy;
+    if (found.callHome && (calling || !busy)) {
       buttons.push({
         key: "call-home",
         icon: calling ? "mdi:phone-hangup" : "mdi:home-outline",
         text: t(hass, calling ? "hang_up" : "call_home"),
         variant: calling ? this._config.layout === "kiosk" ? "danger" : "tonal" : "",
-        disabled: !status.reachable,
+        disabled: !status.reachable || this._callHomeHeld && !calling,
         action: () => this._toggleStream(found.callHome, "audio")
       });
     }
-    if ((status.ringing || status.talking) && !this._stream) {
+    if (busy && !this._stream) {
       buttons.push({
         key: "reject",
         icon: "mdi:phone-hangup",
@@ -5223,6 +5235,15 @@ var Bticino100xCard = class extends HTMLElement {
   _toggleLight(entityId) {
     if (!entityId) return;
     this._call("light", "toggle", { entity_id: entityId });
+  }
+  /** Call Home comes up where Reject was: a second tap would ring the house. */
+  _holdCallHome() {
+    this._callHomeHeld = true;
+    clearTimeout(this._callHomeTimer);
+    this._callHomeTimer = setTimeout(() => {
+      this._callHomeHeld = false;
+      if (this._root) this._sync();
+    }, CALL_HOME_HOLD);
   }
   _reject() {
     const session_id = this._status().ring?.session;

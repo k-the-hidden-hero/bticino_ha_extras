@@ -165,6 +165,39 @@ test('a reject names the ring on screen', (t) => {
   assert.deepEqual(calls, [['bticino_intercom', 'reject_call', { session_id: 'ring-1' }]]);
 });
 
+test('Call Home lets a second tap on Reject go by', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const card = makeCard();
+  t.after(() => card.remove());
+  const withCallHome = (doorbell) => {
+    const hass = hassWith(doorbell);
+    hass.entities['camera.home'] = { entity_id: 'camera.home', platform: 'bticino_intercom', device_id: DEVICE };
+    hass.states['camera.home'] = {
+      entity_id: 'camera.home',
+      state: 'idle',
+      attributes: { supported_features: 2, icon: 'mdi:phone-classic', friendly_name: 'Call Home' },
+    };
+    return hass;
+  };
+  const callHome = () => card._buttonNodes['call-home'].node;
+  card.hass = withCallHome('off');
+  assert.equal(callHome().disabled, false);
+
+  card.hass = withCallHome('on');
+  assert.ok(card._buttonNodes.reject);
+  assert.equal(card._buttonNodes['call-home'], undefined);
+
+  card.hass = withCallHome('off'); // it now sits where Reject was
+  assert.equal(callHome().disabled, true);
+  t.mock.timers.tick(3000);
+  assert.equal(callHome().disabled, false);
+
+  callHome().click();
+  card._sync();
+  assert.equal(callHome().title, 'Hang up');
+  assert.equal(callHome().disabled, false, 'the button that ends a call is never held');
+});
+
 test('a new ring at another entrance updates the existing Answer button target', (t) => {
   const card = makeCard();
   t.after(() => card.remove());

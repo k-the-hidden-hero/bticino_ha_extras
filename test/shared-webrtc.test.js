@@ -35,6 +35,7 @@ class FakeStream {
   }
 }
 
+let browserOffer = 'v=0 offer';
 const peers = [];
 class FakePeerConnection {
   constructor(config) {
@@ -58,9 +59,10 @@ class FakePeerConnection {
     return this.senders;
   }
   async createOffer() {
-    return { type: 'offer', sdp: 'v=0 offer' };
+    return { type: 'offer', sdp: browserOffer };
   }
   async setLocalDescription(description) {
+    if (this.refusesChanges && description.sdp !== browserOffer) throw new Error('SDP is modified');
     this.localDescription = description;
   }
   async setRemoteDescription(description) {
@@ -183,6 +185,85 @@ test('the offer goes out on the connection the page already has, never resubscri
     offer: 'v=0 offer',
   });
   assert.deepEqual(subscription.options, { resubscribe: false });
+  call.stop();
+});
+
+// Chrome 159, cut down to the lines that name a payload number.
+const CHROME_OFFER = [
+  'v=0',
+  'a=group:BUNDLE 0 1',
+  'm=audio 9 UDP/TLS/RTP/SAVPF 111 63',
+  'a=rtpmap:111 opus/48000/2',
+  'a=rtpmap:63 red/48000/2',
+  'a=fmtp:63 111/111',
+  'm=video 9 UDP/TLS/RTP/SAVPF 96 97 104 107 108 109',
+  'a=rtpmap:96 VP8/90000',
+  'a=rtcp-fb:96 nack pli',
+  'a=rtpmap:97 rtx/90000',
+  'a=fmtp:97 apt=96',
+  'a=rtpmap:104 H264/90000',
+  'a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f',
+  'a=rtpmap:107 rtx/90000',
+  'a=fmtp:107 apt=104',
+  'a=rtpmap:108 H264/90000',
+  'a=rtcp-fb:108 nack pli',
+  'a=fmtp:108 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f',
+  'a=rtpmap:109 rtx/90000',
+  'a=fmtp:109 apt=108',
+  '',
+].join('\r\n');
+
+// In a ring the device sends H264 as 96 whatever the answer says, and Chrome
+// reads 96 as VP8: the visitor was heard and never seen.
+test('the offer calls H264 by the number the device sends it with', async (t) => {
+  browserOffer = CHROME_OFFER;
+  t.after(() => (browserOffer = 'v=0 offer'));
+  const hass = fakeHass();
+  const call = newCall(hass);
+  call.start();
+  await until(() => hass.subscriptions.length === 1);
+
+  const offer = hass.subscriptions[0].message.offer;
+  assert.deepEqual(offer.split('\r\n'), [
+    'v=0',
+    'a=group:BUNDLE 0 1',
+    'm=audio 9 UDP/TLS/RTP/SAVPF 111 63',
+    'a=rtpmap:111 opus/48000/2',
+    'a=rtpmap:63 red/48000/2',
+    'a=fmtp:63 111/111',
+    'm=video 9 UDP/TLS/RTP/SAVPF 108 97 104 107 96 109',
+    'a=rtpmap:108 VP8/90000',
+    'a=rtcp-fb:108 nack pli',
+    'a=rtpmap:97 rtx/90000',
+    'a=fmtp:97 apt=108',
+    'a=rtpmap:104 H264/90000',
+    'a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=0;profile-level-id=42001f',
+    'a=rtpmap:107 rtx/90000',
+    'a=fmtp:107 apt=104',
+    'a=rtpmap:96 H264/90000',
+    'a=rtcp-fb:96 nack pli',
+    'a=fmtp:96 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f',
+    'a=rtpmap:109 rtx/90000',
+    'a=fmtp:109 apt=96',
+    '',
+  ]);
+  assert.equal(peers.at(-1).localDescription.sdp, offer, 'the browser itself expects the same numbers');
+  call.stop();
+});
+
+test('a browser that takes no changes to its offer still gets the live view', async (t) => {
+  browserOffer = CHROME_OFFER;
+  FakePeerConnection.prototype.refusesChanges = true;
+  t.after(() => {
+    browserOffer = 'v=0 offer';
+    delete FakePeerConnection.prototype.refusesChanges;
+  });
+  const hass = fakeHass();
+  const call = newCall(hass);
+  call.start();
+  await until(() => hass.subscriptions.length === 1);
+
+  assert.equal(hass.subscriptions[0].message.offer, CHROME_OFFER);
   call.stop();
 });
 

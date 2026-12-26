@@ -1369,6 +1369,9 @@ dialog[open]::backdrop { opacity: 1; }
 
 /* --------------------------------------------------------------- the card */
 
+/** How long Call Home stays off once a ring or a call is over. */
+const CALL_HOME_HOLD = 3000;
+
 /** Default width of the drawing, per layout. */
 const DEVICE_WIDTH = { panel: 140, device: 260 };
 
@@ -2244,18 +2247,21 @@ class Bticino100xCard extends HTMLElement {
     // Dialling the indoor monitor makes no sense while the door is ringing,
     // but a call already under way keeps its button: that is how it ends.
     const calling = this._stream?.mode === 'audio';
-    if (found.callHome && (calling || (!status.ringing && !status.talking))) {
+    const busy = status.ringing || status.talking;
+    if (this._wasBusy && !busy) this._holdCallHome();
+    this._wasBusy = busy;
+    if (found.callHome && (calling || !busy)) {
       buttons.push({
         key: 'call-home',
         icon: calling ? 'mdi:phone-hangup' : 'mdi:home-outline',
         text: t(hass, calling ? 'hang_up' : 'call_home'),
         variant: calling ? (this._config.layout === 'kiosk' ? 'danger' : 'tonal') : '',
-        disabled: !status.reachable,
+        disabled: !status.reachable || (this._callHomeHeld && !calling),
         action: () => this._toggleStream(found.callHome, 'audio'),
       });
     }
 
-    if ((status.ringing || status.talking) && !this._stream) {
+    if (busy && !this._stream) {
       buttons.push({
         key: 'reject',
         icon: 'mdi:phone-hangup',
@@ -2655,6 +2661,16 @@ class Bticino100xCard extends HTMLElement {
   _toggleLight(entityId) {
     if (!entityId) return;
     this._call('light', 'toggle', { entity_id: entityId });
+  }
+
+  /** Call Home comes up where Reject was: a second tap would ring the house. */
+  _holdCallHome() {
+    this._callHomeHeld = true;
+    clearTimeout(this._callHomeTimer);
+    this._callHomeTimer = setTimeout(() => {
+      this._callHomeHeld = false;
+      if (this._root) this._sync();
+    }, CALL_HOME_HOLD);
   }
 
   _reject() {
