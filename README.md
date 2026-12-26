@@ -250,7 +250,7 @@ When the doorbell rings:
 - If a snapshot is available, the notification updates with a preview image
 - Tap **Answer** to open the live video stream
 - Tap **Open Door** to unlock without answering
-- Tap **Reject** to dismiss
+- Tap **Reject** to stop the ring, on the intercom and on every phone
 
 ## Browser Compatibility
 

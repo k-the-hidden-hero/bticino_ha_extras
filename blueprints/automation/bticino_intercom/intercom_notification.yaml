@@ -3,7 +3,8 @@ blueprint:
   description: >
     Sends an urgent push notification when the BTicino doorbell rings.
     Updates the notification with a live snapshot when available.
-    Provides three actions: Answer (open live video), Open Door, and Reject.
+    Provides three actions: Answer (open live video), Open Door, and Reject,
+    which stops the ring on the intercom and on every phone.
   domain: automation
   author: k-the-hidden-hero
   source_url: https://github.com/k-the-hidden-hero/bticino_ha_extras/blob/main/blueprints/automation/bticino_intercom/intercom_notification.yaml
@@ -122,8 +123,8 @@ blueprint:
       selector:
         text:
 
-mode: single
-max_exceeded: silent
+# A tap runs at once, also while the ring still waits for its photo.
+mode: parallel
 
 variables:
   snapshot_camera_entity: !input snapshot_camera
@@ -151,11 +152,6 @@ trigger:
   - platform: event
     event_type: bticino_intercom_incoming_call
     id: call_event
-
-  - platform: state
-    entity_id: !input lock_entity
-    to: 'locked'
-    id: call_ended
 
   # Listen for notification actions
   - platform: event
@@ -205,9 +201,19 @@ action:
                   title: '{{ reject_label_text }}'
                   destructive: true
 
-          # Wait briefly for snapshot to arrive, then update notification
-          - delay:
+          # Wait briefly for snapshot to arrive, then update notification.
+          # A tap has cleared it already, and another ring has replaced it: the
+          # photo must not bring it back.
+          - wait_for_trigger:
+              - platform: event
+                event_type:
+                  - mobile_app_notification_action
+                  - bticino_intercom_incoming_call
+            timeout:
               seconds: 3
+
+          - condition: template
+            value_template: '{{ wait.trigger is none }}'
 
           # Check if snapshot is available and update notification.
           # Skip silently when no snapshot camera was configured.
@@ -272,7 +278,7 @@ action:
             data:
               tag: bticino_call_active
 
-      # --- Reject: dismiss ---
+      # --- Reject: dismiss, and stop the ring for everybody ---
       - conditions:
           - condition: trigger
             id: action_reject
@@ -283,3 +289,5 @@ action:
             message: clear_notification
             data:
               tag: bticino_call_active
+
+          - service: bticino_intercom.reject_call
