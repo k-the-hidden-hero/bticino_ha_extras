@@ -1241,6 +1241,9 @@ dialog[open]::backdrop { opacity: 1; }
 /* the scrim reaches down over the picture, so it must not take taps with it */
 [data-layout="kiosk"] .head { pointer-events: none; }
 [data-layout="kiosk"] .tile-info { flex: none; align-items: center; max-width: 100%; }
+/* centred text is as wide as its words and runs off both sides, so the
+   ellipsis these carry needs a width to stop at */
+[data-layout="kiosk"] .primary, [data-layout="kiosk"] .secondary { max-width: 100%; }
 [data-layout="kiosk"] .primary {
   font-size: var(--ha-font-size-m, 14px); font-weight: var(--ha-font-weight-normal, 400);
   color: rgba(255, 255, 255, 0.75);
@@ -1257,7 +1260,8 @@ dialog[open]::backdrop { opacity: 1; }
   backdrop-filter: blur(8px);
 }
 [data-layout="kiosk"] .tabs::before { background: rgba(0, 0, 0, 0.45); opacity: 1; }
-[data-layout="kiosk"] .tab { flex: 0 0 auto; color: rgba(255, 255, 255, 0.8); }
+/* they shrink when a name is long, but never so much that one can't be tapped */
+[data-layout="kiosk"] .tab { flex: 0 1 auto; min-width: 72px; color: rgba(255, 255, 255, 0.8); }
 [data-layout="kiosk"] .tab.selected { color: var(--text-primary-color, #fff); }
 [data-layout="kiosk"] .tab span { padding: 0 12px; }
 
@@ -1321,6 +1325,13 @@ dialog[open]::backdrop { opacity: 1; }
   [data-layout="kiosk"] .features { gap: var(--ha-space-2, 8px); }
   [data-layout="kiosk"] .button { width: 72px; }
   [data-layout="kiosk"] .secondary { font-size: var(--ha-font-size-xl, 20px); line-height: 26px; }
+}
+/* upright there is little width and plenty of height: a long name takes two lines */
+@container (orientation: portrait) {
+  [data-layout="kiosk"] .secondary {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    white-space: normal; text-wrap: balance;
+  }
 }
 [data-layout="device"] .bt-key[role="button"] { cursor: pointer; }
 [data-layout="device"] .bt-key[role="button"]:hover .bt-glyph { fill: var(--tile-color); }
