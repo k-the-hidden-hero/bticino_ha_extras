@@ -1262,6 +1262,8 @@ dialog[open]::backdrop { opacity: 1; }
 [data-layout="kiosk"] .tabs::before { background: rgba(0, 0, 0, 0.45); opacity: 1; }
 /* they shrink when a name is long, but never so much that one can't be tapped */
 [data-layout="kiosk"] .tab { flex: 0 1 auto; min-width: 72px; color: rgba(255, 255, 255, 0.8); }
+/* more entrances than that minimum has room for on a phone: all of them give way */
+[data-layout="kiosk"] .tabs:has(.tab:nth-child(4)) .tab { min-width: 0; }
 [data-layout="kiosk"] .tab.selected { color: var(--text-primary-color, #fff); }
 [data-layout="kiosk"] .tab span { padding: 0 12px; }
 
