@@ -56,6 +56,24 @@ const AUDIO_RTP_POLL = 75;
 const LOCAL_CANDIDATE_DELAY = 2000;
 const BACKGROUND_GRACE = 2000;
 
+// In a ring the device sends H264 with the number of its own offer, whatever
+// the answer says.
+const DEVICE_H264 = '96';
+
+/**
+ * The browser's offer, with the device's number for H264.
+ *
+ * A browser reads each packet by the numbers of its own offer, and in Chrome 96
+ * is VP8: an answered ring was heard and never seen. The format that had the
+ * number takes the one H264 leaves. In a live view the device follows the offer.
+ */
+function withDeviceNumber(sdp) {
+  const h264 = sdp.match(/^a=fmtp:(\d+) .*packetization-mode=1/m)?.[1];
+  if (!h264) return sdp;
+  const swap = (number) => ({ [DEVICE_H264]: h264, [h264]: DEVICE_H264 })[number] ?? number;
+  return sdp.replace(/^m=video .*|^a=(?:rtpmap|fmtp|rtcp-fb):\d+|\bapt=\d+/gm, (text) => text.replace(/\d+/g, swap));
+}
+
 /** Give the device a chance to receive audio RTP before taking a ring off hold. */
 async function waitForOutgoingAudio(pc, isCurrent) {
   let timer;
@@ -264,7 +282,9 @@ export class BticinoCallSession {
 
       const offer = await this._pc.createOffer();
       if (!this._current(attempt)) return;
-      await this._pc.setLocalDescription(offer);
+      const changed = { type: 'offer', sdp: withDeviceNumber(offer.sdp) };
+      // a browser that takes no changes still has the live view
+      await this._pc.setLocalDescription(changed).catch(() => this._pc.setLocalDescription(offer));
       if (!this._current(attempt)) return;
       await this._signal(this._pc.localDescription.sdp, attempt);
     } catch (err) {
