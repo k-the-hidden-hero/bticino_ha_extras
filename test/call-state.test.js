@@ -510,6 +510,7 @@ test('the key on the drawing opens the same door as the button', (t) => {
 test('a door that is chosen by name stays that door', (t) => {
   const second = { entity_id: 'lock.garage', platform: 'bticino_intercom', device_id: DEVICE };
   const office = { entity_id: 'lock.office', platform: 'bticino_intercom', device_id: 'another-bridge' };
+  const helper = { entity_id: 'lock.helper', platform: 'template', device_id: DEVICE };
   const state = (entity_id) => ({
     [entity_id]: { entity_id, state: 'locked', attributes: { friendly_name: entity_id } },
   });
@@ -526,6 +527,12 @@ test('a door that is chosen by name stays that door', (t) => {
       { entities: { 'lock.office': office }, states: state('lock.office') },
       'lock.office',
       'the lock of another intercom',
+    ],
+    [
+      { lock_entity: 'lock.helper' },
+      { entities: { 'lock.helper': helper }, states: state('lock.helper') },
+      'lock.helper',
+      'a lock that another integration put on the same device',
     ],
   ]) {
     const card = makeCard();

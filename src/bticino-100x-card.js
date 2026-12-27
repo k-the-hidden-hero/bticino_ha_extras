@@ -2675,7 +2675,8 @@ class Bticino100xCard extends HTMLElement {
     if (!openEntrance || locks.length !== 1) return null;
     // a lock set by hand may be of another intercom, or of another integration
     const { entities } = this._hass;
-    if (entities?.[lockId]?.device_id !== entities?.[openEntrance]?.device_id) return null;
+    const lock = entities?.[lockId];
+    if (lock?.platform !== DOMAIN || lock.device_id !== entities[openEntrance]?.device_id) return null;
     const state = this._hass.states[openEntrance]?.state;
     return state && state !== 'unavailable' ? openEntrance : null;
   }
