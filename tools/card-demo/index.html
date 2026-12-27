@@ -358,6 +358,9 @@ function buildStates() {
   return Object.fromEntries([
     put("lock.bticino_porta_esterna", sim.lockOpen ? "open" : "locked",
       { friendly_name: "Street door", supported_features: 1, device_class: "lock" }),
+    // available only while one entrance rings or talks, as in the integration
+    put("button.bticino_open_calling_entrance", sim.ringingModule || sim.talking ? "unknown" : "unavailable",
+      { friendly_name: "Open calling entrance" }),
     put("light.bticino_luce_scale", sim.light ? "on" : "off", { friendly_name: "Stair light", supported_features: 0 }),
     // not a BTicino entity: it stands in for a gate on another system
     ["lock.driveway_gate", { entity_id: "lock.driveway_gate", state: sim.extraGate ? "unlocked" : "locked",
@@ -418,7 +421,8 @@ function makeHass() {
         log("driveway gate: released");
         publish();
         setTimeout(() => { sim.extraGate = false; log("driveway gate: closed again"); publish(); }, 3000);
-      } else if (domain === "lock") openDoor();
+      } else if (domain === "button") log("calling entrance: released");
+      else if (domain === "lock") openDoor();
       else if (domain === "light") toggleLight();
       else if (domain === "bticino_intercom" && service === "reject_call") endCall(false, "rejected from the card");
       else log(`service ${domain}.${service} ${JSON.stringify(data || {})}`);

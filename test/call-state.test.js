@@ -447,3 +447,108 @@ test('the card can be told to keep a call when the phone shows another app', (t)
     assert.equal(card._session.hangUpInBackground, expected);
   }
 });
+
+// The lock always opens its own door, so with a second entrance that has no
+// lock "Open" would open the gate while somebody waits at the inner door.
+function hassWithDoors(doorbell, entranceButton, extra = {}) {
+  const hass = hassWith(doorbell);
+  const entity = (entity_id) => ({ entity_id, platform: 'bticino_intercom', device_id: DEVICE });
+  const calls = [];
+  Object.assign(hass.entities, { 'lock.gate': entity('lock.gate') }, extra.entities);
+  Object.assign(
+    hass.states,
+    { 'lock.gate': { entity_id: 'lock.gate', state: 'locked', attributes: { friendly_name: 'Gate lock' } } },
+    extra.states,
+  );
+  if (entranceButton) {
+    hass.entities['button.open_entrance'] = entity('button.open_entrance');
+    hass.states['button.open_entrance'] = {
+      entity_id: 'button.open_entrance',
+      state: entranceButton,
+      attributes: { friendly_name: 'Open calling entrance' },
+    };
+  }
+  hass.callService = async (domain, service, data) => {
+    calls.push([domain, service, data.entity_id]);
+    if (extra.fails) throw new Error('the bridge is offline');
+  };
+  hass.calls = calls;
+  return hass;
+}
+
+const LOCK_CALL = ['lock', 'unlock', 'lock.gate'];
+const ENTRANCE_CALL = ['button', 'press', 'button.open_entrance'];
+
+test('Open opens the entrance that calls, and the door of the lock at rest', (t) => {
+  for (const [doorbell, entranceButton, expected, why] of [
+    ['on', '2026-12-27T10:00:00Z', ENTRANCE_CALL, 'an entrance rings'],
+    ['on', 'unknown', ENTRANCE_CALL, 'the button was never used'],
+    ['off', 'unavailable', LOCK_CALL, 'nobody calls'],
+    ['on', 'unavailable', LOCK_CALL, 'two entrances call, and the bridge cannot tell them apart'],
+    ['on', null, LOCK_CALL, 'an integration older than the button'],
+  ]) {
+    const card = makeCard();
+    t.after(() => card.remove());
+    const hass = hassWithDoors(doorbell, entranceButton);
+    card.hass = hass;
+    card._buttonNodes['lock-lock.gate'].node.click();
+    assert.deepEqual(hass.calls, [expected], why);
+  }
+});
+
+test('the key on the drawing opens the same door as the button', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  card.setConfig({ ...card._config, layout: 'device' });
+  const hass = hassWithDoors('on', 'unknown');
+  card.hass = hass;
+  const key = card.shadowRoot.querySelector('.bt-lock');
+  key.dispatchEvent(new window.Event('click'));
+  assert.deepEqual(hass.calls, [ENTRANCE_CALL]);
+});
+
+test('a door that is chosen by name stays that door', (t) => {
+  const second = { entity_id: 'lock.garage', platform: 'bticino_intercom', device_id: DEVICE };
+  const state = (entity_id) => ({
+    [entity_id]: { entity_id, state: 'locked', attributes: { friendly_name: entity_id } },
+  });
+  for (const [config, extra, expected, why] of [
+    [
+      {},
+      { entities: { 'lock.garage': second }, states: state('lock.garage') },
+      'lock.garage',
+      'two locks, each with its name',
+    ],
+    [{ lock_entity: 'lock.other' }, { states: state('lock.other') }, 'lock.other', 'a lock of another integration'],
+  ]) {
+    const card = makeCard();
+    t.after(() => card.remove());
+    card.setConfig({ ...card._config, ...config });
+    const hass = hassWithDoors('on', 'unknown', extra);
+    card.hass = hass;
+    card._buttonNodes[`lock-${expected}`].node.click();
+    assert.deepEqual(hass.calls, [['lock', 'unlock', expected]], why);
+  }
+});
+
+test('Open says whether the calling entrance opened', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const fails of [false, true]) {
+    const card = makeCard();
+    t.after(() => card.remove());
+    const notices = [];
+    card.addEventListener('hass-notification', (event) => notices.push(event.detail.message));
+    const hass = hassWithDoors('on', 'unknown', { fails });
+    card.hass = hass;
+    const button = card._buttonNodes['lock-lock.gate'].node;
+    button.click();
+    assert.equal(button.title, 'Opening');
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    assert.equal(button.title, 'Open');
+    assert.equal(button.classList.contains('success'), !fails);
+    assert.deepEqual(notices, fails ? ['the bridge is offline'] : []);
+    assert.deepEqual(hass.calls, [ENTRANCE_CALL], 'a failure must not open the gate instead');
+    t.mock.timers.tick(5000);
+    assert.equal(button.classList.contains('success'), false);
+  }
+});
