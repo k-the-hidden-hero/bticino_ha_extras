@@ -5246,7 +5246,8 @@ var Bticino100xCard = class extends HTMLElement {
   _entranceButton(lockId) {
     const { locks, openEntrance } = this._found;
     if (!openEntrance || locks.length !== 1) return null;
-    if (this._hass.entities?.[lockId]?.platform !== DOMAIN2) return null;
+    const { entities } = this._hass;
+    if (entities?.[lockId]?.device_id !== entities?.[openEntrance]?.device_id) return null;
     const state = this._hass.states[openEntrance]?.state;
     return state && state !== "unavailable" ? openEntrance : null;
   }
