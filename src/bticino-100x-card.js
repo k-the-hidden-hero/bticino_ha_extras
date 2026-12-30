@@ -262,6 +262,7 @@ const EDITOR_LABELS = {
     layout: 'Layout',
 
     show_badges: 'Show badges',
+    show_light: 'Show the stair light button',
     show_controls: 'Show buttons',
     show_history: 'Show recent calls',
     show_tabs: 'One tab per entrance',
@@ -288,6 +289,7 @@ const EDITOR_LABELS = {
     layout: 'Disposizione',
 
     show_badges: 'Mostra i badge',
+    show_light: 'Mostra il pulsante luce scale',
     show_controls: 'Mostra i pulsanti',
     show_history: 'Mostra le chiamate recenti',
     show_tabs: 'Una scheda per ogni ingresso',
@@ -572,6 +574,8 @@ function applyOverrides(hass, found, config) {
   if (config.snapshot_entity) found.snapshot = config.snapshot_entity;
   if (config.lock_entity) found.locks = [].concat(config.lock_entity);
   if (config.light_entity) found.lights = [].concat(config.light_entity);
+  // a stair light some homes never use: the user can leave its button out
+  if (config.show_light === false) found.lights = [];
   if (config.camera_entity) found.units = buildUnits(hass, found);
   return found;
 }
@@ -1436,6 +1440,7 @@ const DEFAULTS = {
   show_badges: true,
   show_controls: true,
   show_history: true,
+  show_light: true,
 };
 
 function el(tag, props = {}, children = []) {
@@ -1481,6 +1486,12 @@ class Bticino100xCard extends HTMLElement {
     this._answeredRing = null;
     this._soundOn = true;
     this._selectedUnit = null;
+  }
+
+  /** A label of the card, or the user's own wording for it from `labels`. */
+  _t(hass, key) {
+    const own = this._config?.labels?.[key];
+    return typeof own === 'string' && own ? own : t(hass, key);
   }
 
   setConfig(config) {
@@ -1561,11 +1572,11 @@ class Bticino100xCard extends HTMLElement {
     this._watched = found.all.slice();
 
     if (!this._config.device_id && !found.all.length) {
-      this._renderNotice(t(hass, 'no_device'));
+      this._renderNotice(this._t(hass, 'no_device'));
       return;
     }
     if (!found.all.length) {
-      this._renderNotice(t(hass, 'no_entities'));
+      this._renderNotice(this._t(hass, 'no_entities'));
       return;
     }
 
@@ -1624,7 +1635,7 @@ class Bticino100xCard extends HTMLElement {
 
     nodes.screenImg = el('img', { alt: '', decoding: 'async', loading: 'lazy' });
     nodes.screenImg.style.display = 'none';
-    nodes.standbyText = el('span', { text: t(hass, 'standby') });
+    nodes.standbyText = el('span', { text: this._t(hass, 'standby') });
     nodes.screenPlaceholder = el('div', { class: 'placeholder' }, [icon('mdi:cctv'), nodes.standbyText]);
     nodes.screenStamp = el('div', { class: 'stamp' });
     nodes.screen = el(
@@ -1719,19 +1730,19 @@ class Bticino100xCard extends HTMLElement {
       },
       [
         icon('mdi:history'),
-        el('span', { class: 'label', text: t(hass, 'recent') }),
+        el('span', { class: 'label', text: this._t(hass, 'recent') }),
         el('ha-icon', { class: 'chev', icon: 'mdi:chevron-down' }),
       ],
     );
     nodes.expanderLabel = nodes.expander.querySelector('.label');
     nodes.calls = el('div', { class: 'calls' });
-    nodes.showAllLabel = el('span', { text: t(hass, 'show_all') });
+    nodes.showAllLabel = el('span', { text: this._t(hass, 'show_all') });
     nodes.showAll = el('button', { class: 'show-all', type: 'button', onclick: () => this._openAllCalls() }, [
       nodes.showAllLabel,
       el('ha-icon', { icon: 'mdi:chevron-right' }),
     ]);
     nodes.showAll.style.display = 'none';
-    nodes.empty = el('div', { class: 'empty', text: t(hass, 'never') });
+    nodes.empty = el('div', { class: 'empty', text: this._t(hass, 'never') });
     nodes.empty.style.display = 'none';
     nodes.history = el('div', { class: 'history' }, [nodes.calls, nodes.showAll, nodes.empty]);
     nodes.history.hidden = true;
@@ -1744,7 +1755,7 @@ class Bticino100xCard extends HTMLElement {
     nodes.dialog = el('dialog', {}, [
       el('div', { class: 'dialog-header' }, [
         nodes.dialogTitle,
-        closeButton(t(hass, 'close'), () => nodes.dialog.close()),
+        closeButton(this._t(hass, 'close'), () => nodes.dialog.close()),
       ]),
       el('div', { class: 'dialog-content' }, [nodes.dialogImg]),
     ]);
@@ -1752,8 +1763,8 @@ class Bticino100xCard extends HTMLElement {
     nodes.allCalls = el('div', { class: 'calls' });
     nodes.listDialog = el('dialog', {}, [
       el('div', { class: 'dialog-header' }, [
-        el('div', { class: 'dialog-title', text: t(hass, 'recent') }),
-        closeButton(t(hass, 'close'), () => nodes.listDialog.close()),
+        el('div', { class: 'dialog-title', text: this._t(hass, 'recent') }),
+        closeButton(this._t(hass, 'close'), () => nodes.listDialog.close()),
       ]),
       el('div', { class: 'dialog-content' }, [nodes.allCalls]),
     ]);
@@ -1934,12 +1945,12 @@ class Bticino100xCard extends HTMLElement {
 
     const lastCall = this._lastCallDate();
     const stateText = !status.reachable
-      ? t(hass, 'unavailable')
+      ? this._t(hass, 'unavailable')
       : status.ringing
-        ? t(hass, 'ringing')
+        ? this._t(hass, 'ringing')
         : status.talking
-          ? t(hass, 'talking')
-          : t(hass, 'idle');
+          ? this._t(hass, 'talking')
+          : this._t(hass, 'idle');
     // with two entrances, which one is on the line matters more than when the
     // last call was; only the two we can name for certain are written here
     const onTheLine = status.ringing
@@ -1949,8 +1960,8 @@ class Bticino100xCard extends HTMLElement {
     nodes.secondary.textContent = unitName
       ? `${stateText} - ${unitName}`
       : lastCall
-        ? `${stateText} - ${t(hass, 'last_call')} ${relativeTime(hass, lastCall)}`
-        : `${stateText} - ${t(hass, 'never')}`;
+        ? `${stateText} - ${this._t(hass, 'last_call')} ${relativeTime(hass, lastCall)}`
+        : `${stateText} - ${this._t(hass, 'never')}`;
 
     this._syncRingingPreview(status);
     this._syncStream();
@@ -1977,11 +1988,11 @@ class Bticino100xCard extends HTMLElement {
   _syncStrings() {
     const hass = this._hass;
     const nodes = this._root;
-    const close = t(hass, 'close');
-    nodes.standbyText.textContent = t(hass, 'standby');
-    nodes.expanderLabel.textContent = t(hass, 'recent');
-    nodes.empty.textContent = t(hass, 'never');
-    nodes.listDialog.querySelector('.dialog-title').textContent = t(hass, 'recent');
+    const close = this._t(hass, 'close');
+    nodes.standbyText.textContent = this._t(hass, 'standby');
+    nodes.expanderLabel.textContent = this._t(hass, 'recent');
+    nodes.empty.textContent = this._t(hass, 'never');
+    nodes.listDialog.querySelector('.dialog-title').textContent = this._t(hass, 'recent');
     for (const button of this.shadowRoot.querySelectorAll('dialog .icon-button')) {
       button.setAttribute('aria-label', close);
       button.title = close;
@@ -2008,8 +2019,8 @@ class Bticino100xCard extends HTMLElement {
     if (!show) return;
     if (nodes.previewImg.getAttribute('src') !== picture) nodes.previewImg.setAttribute('src', picture);
     nodes.previewIcon.setAttribute('icon', status.ringing ? 'mdi:bell-ring' : 'mdi:cctv');
-    nodes.previewText.textContent = unit?.name || t(hass, status.ringing ? 'ringing' : 'standby');
-    nodes.preview.setAttribute('aria-label', `${t(hass, 'answer')} - ${unit?.name || ''}`.trim());
+    nodes.previewText.textContent = unit?.name || this._t(hass, status.ringing ? 'ringing' : 'standby');
+    nodes.preview.setAttribute('aria-label', `${this._t(hass, 'answer')} - ${unit?.name || ''}`.trim());
   }
 
   _syncScreen(lastCall, status) {
@@ -2028,12 +2039,12 @@ class Bticino100xCard extends HTMLElement {
       nodes.screenPlaceholder.style.display = '';
     }
 
-    const stamp = status.ringing ? t(hass, 'ringing') : lastCall ? formatTime(hass, lastCall) : '';
+    const stamp = status.ringing ? this._t(hass, 'ringing') : lastCall ? formatTime(hass, lastCall) : '';
     nodes.screenStamp.textContent = picture ? stamp : '';
     nodes.screenStamp.style.display = picture && stamp ? '' : 'none';
 
     const target = this._activeCamera(status) || this._found.snapshot;
-    nodes.screen.setAttribute('aria-label', `${this._deviceName()} - ${t(hass, 'live')}`);
+    nodes.screen.setAttribute('aria-label', `${this._deviceName()} - ${this._t(hass, 'live')}`);
     nodes.screen.disabled = !target;
   }
 
@@ -2125,7 +2136,7 @@ class Bticino100xCard extends HTMLElement {
       badges.push({
         key: 'last',
         icon: 'mdi:phone-clock',
-        label: t(hass, 'last_call'),
+        label: this._t(hass, 'last_call'),
         value: relativeTime(hass, lastCall),
         title: formatDateTime(hass, lastCall),
         entity: found.lastCall,
@@ -2140,9 +2151,10 @@ class Bticino100xCard extends HTMLElement {
       badges.push({
         key: 'calls',
         icon: 'mdi:phone-log',
-        label: t(hass, 'calls'),
-        value: missed > 0 ? `${number(calls.state)} - ${number(missed)} ${t(hass, 'missed')}` : number(calls.state),
-        title: `${number(answered)} ${t(hass, 'answered')}, ${number(missed)} ${t(hass, 'missed')}`,
+        label: this._t(hass, 'calls'),
+        value:
+          missed > 0 ? `${number(calls.state)} - ${number(missed)} ${this._t(hass, 'missed')}` : number(calls.state),
+        title: `${number(answered)} ${this._t(hass, 'answered')}, ${number(missed)} ${this._t(hass, 'missed')}`,
         entity: found.calls,
       });
     }
@@ -2196,14 +2208,14 @@ class Bticino100xCard extends HTMLElement {
     found.locks.slice(0, 3).forEach((id) => {
       const stateObj = hass.states[id];
       // the door's own name: the device's would fill the button and be cut
-      const name = found.locks.length > 1 ? entityOwnName(hass, id) || id : t(hass, 'open_door');
+      const name = found.locks.length > 1 ? entityOwnName(hass, id) || id : this._t(hass, 'open_door');
       // the door only stays open for a few seconds, so the button is the receipt
       const isOpen = LOCK_OPEN_STATES.includes(stateObj?.state);
       const waiting = this._pendingLock === id && !isOpen;
       buttons.push({
         key: `lock-${id}`,
         icon: isOpen ? 'mdi:lock-open-variant' : waiting ? 'mdi:dots-horizontal' : 'mdi:door-open',
-        text: isOpen ? t(hass, 'door_open') : waiting ? t(hass, 'opening') : name,
+        text: isOpen ? this._t(hass, 'door_open') : waiting ? this._t(hass, 'opening') : name,
         variant: isOpen ? 'success' : waiting || status.ringing ? 'tonal' : '',
         disabled: !hasValue(stateObj),
         action: () => this._openDoor(id),
@@ -2217,7 +2229,7 @@ class Bticino100xCard extends HTMLElement {
       buttons.push({
         key: 'light',
         icon: lightOn ? 'mdi:lightbulb-on' : 'mdi:lightbulb-outline',
-        text: t(hass, 'light'),
+        text: this._t(hass, 'light'),
         variant: lightOn ? 'tonal' : '',
         disabled: !hasValue(stateObj),
         action: () => this._toggleLight(id),
@@ -2229,16 +2241,16 @@ class Bticino100xCard extends HTMLElement {
       const watching = this._stream?.mode === 'video' && this._stream.entityId === target;
       // the same call either way, but while it rings answering is the point
       let liveIcon = 'mdi:video-outline';
-      let liveText = t(hass, 'live');
+      let liveText = this._t(hass, 'live');
       let liveVariant = '';
       if (watching && !status.ringing) {
         liveIcon = 'mdi:phone-hangup';
-        liveText = t(hass, 'hang_up');
+        liveText = this._t(hass, 'hang_up');
         // on a call screen, ending the call is the red button it is on a phone
         liveVariant = this._config.layout === 'kiosk' ? 'danger' : 'tonal';
       } else if (status.ringing) {
         liveIcon = 'mdi:phone';
-        liveText = t(hass, 'answer');
+        liveText = this._t(hass, 'answer');
         liveVariant = 'success';
       }
       buttons.push({
@@ -2267,7 +2279,7 @@ class Bticino100xCard extends HTMLElement {
       buttons.push({
         key: 'call-home',
         icon: calling ? 'mdi:phone-hangup' : 'mdi:home-outline',
-        text: t(hass, calling ? 'hang_up' : 'call_home'),
+        text: this._t(hass, calling ? 'hang_up' : 'call_home'),
         variant: calling ? (this._config.layout === 'kiosk' ? 'danger' : 'tonal') : '',
         disabled: !status.reachable || (this._callHomeHeld && !calling),
         action: () => this._toggleStream(found.callHome, 'audio'),
@@ -2278,7 +2290,7 @@ class Bticino100xCard extends HTMLElement {
       buttons.push({
         key: 'reject',
         icon: 'mdi:phone-hangup',
-        text: t(hass, 'reject'),
+        text: this._t(hass, 'reject'),
         variant: 'danger',
         disabled: false,
         action: () => this._reject(),
@@ -2298,8 +2310,8 @@ class Bticino100xCard extends HTMLElement {
         {
           key: 'mic',
           icon: micOn ? 'mdi:microphone' : 'mdi:microphone-off',
-          text: t(hass, 'mic'),
-          label: t(hass, micOn ? 'mic_on' : 'mic_off'),
+          text: this._t(hass, 'mic'),
+          label: this._t(hass, micOn ? 'mic_on' : 'mic_off'),
           // switched off is the state worth noticing, the way a phone shows
           // mute - but only once the call is up: before that it is not muted,
           // it simply is not live yet
@@ -2312,8 +2324,8 @@ class Bticino100xCard extends HTMLElement {
         controls.push({
           key: 'sound',
           icon: this._soundOn ? 'mdi:volume-high' : 'mdi:volume-off',
-          text: t(hass, 'sound'),
-          label: t(hass, this._soundOn ? 'sound_on' : 'sound_off'),
+          text: this._t(hass, 'sound'),
+          label: this._t(hass, this._soundOn ? 'sound_on' : 'sound_off'),
           variant: this._soundOn ? '' : 'muted',
           disabled: false,
           action: () => this._toggleSound(),
@@ -2445,7 +2457,7 @@ class Bticino100xCard extends HTMLElement {
       },
       onNotice: (key) => {
         // a refusal that lands after the hang-up belongs to a call that is over
-        if (this._session === session) fireEvent(this, 'hass-notification', { message: t(this._hass, key) });
+        if (this._session === session) fireEvent(this, 'hass-notification', { message: this._t(this._hass, key) });
       },
     });
     this._session = session;
@@ -2548,7 +2560,7 @@ class Bticino100xCard extends HTMLElement {
 
     const live = session.state === CALL_STATE.LIVE;
     if (nodes.unlockBtn) {
-      nodes.unlockText.textContent = t(hass, 'tap_for_audio');
+      nodes.unlockText.textContent = this._t(hass, 'tap_for_audio');
       nodes.unlockBtn.hidden = !(
         live &&
         (this._autoplayBlocked || (this._autoAnswered && (!this._soundOn || !session.micActive)))
@@ -2559,17 +2571,17 @@ class Bticino100xCard extends HTMLElement {
     let pulsing = false;
     if (session.state === CALL_STATE.ERROR) {
       overlayIcon = 'mdi:phone-alert';
-      overlayText = `${t(hass, 'call_failed')} - ${session.error || ''}`.trim();
+      overlayText = `${this._t(hass, 'call_failed')} - ${session.error || ''}`.trim();
     } else if (session.state === CALL_STATE.CONNECTING || session.state === CALL_STATE.RECONNECTING) {
       overlayIcon = 'mdi:loading';
-      overlayText = t(hass, session.state);
+      overlayText = this._t(hass, session.state);
       pulsing = true;
     } else if (audioOnly || !hasVideo) {
-      overlayText = t(hass, 'audio_only');
+      overlayText = this._t(hass, 'audio_only');
     }
     // the warning belongs where it helps: while the call is not up
     if (!isChromium() && !live) {
-      const warning = t(hass, 'browser_warning');
+      const warning = this._t(hass, 'browser_warning');
       overlayText = overlayText ? `${overlayText} - ${warning}` : warning;
     }
 
@@ -2579,22 +2591,22 @@ class Bticino100xCard extends HTMLElement {
     nodes.overlayText.textContent = overlayText;
 
     nodes.streamIcon.setAttribute('icon', audioOnly ? 'mdi:phone-in-talk' : 'mdi:video');
-    nodes.streamText.textContent = t(hass, audioOnly ? 'audio_only' : 'live_now');
+    nodes.streamText.textContent = this._t(hass, audioOnly ? 'audio_only' : 'live_now');
     nodes.streamLabel.hidden = !live;
 
     const micOn = !!session.micActive;
     nodes.micButton.className = `icon-button${micOn ? ' on' : ''}`;
     nodes.micButton.querySelector('ha-icon').setAttribute('icon', micOn ? 'mdi:microphone' : 'mdi:microphone-off');
-    nodes.micButton.setAttribute('aria-label', t(hass, micOn ? 'mic_on' : 'mic_off'));
-    nodes.micButton.title = t(hass, micOn ? 'mic_on' : 'mic_off');
+    nodes.micButton.setAttribute('aria-label', this._t(hass, micOn ? 'mic_on' : 'mic_off'));
+    nodes.micButton.title = this._t(hass, micOn ? 'mic_on' : 'mic_off');
     nodes.micButton.disabled = !live;
 
     nodes.soundButton.className = `icon-button${this._soundOn ? ' on' : ''}`;
     nodes.soundButton
       .querySelector('ha-icon')
       .setAttribute('icon', this._soundOn ? 'mdi:volume-high' : 'mdi:volume-off');
-    nodes.soundButton.setAttribute('aria-label', t(hass, this._soundOn ? 'sound_on' : 'sound_off'));
-    nodes.soundButton.title = t(hass, this._soundOn ? 'sound_on' : 'sound_off');
+    nodes.soundButton.setAttribute('aria-label', this._t(hass, this._soundOn ? 'sound_on' : 'sound_off'));
+    nodes.soundButton.title = this._t(hass, this._soundOn ? 'sound_on' : 'sound_off');
     nodes.soundButton.hidden = audioOnly && !live;
   }
 
@@ -2752,7 +2764,7 @@ class Bticino100xCard extends HTMLElement {
     if (event.answered === true) {
       return {
         key: 'answered',
-        label: t(hass, 'call_answered'),
+        label: this._t(hass, 'call_answered'),
         icon: 'mdi:phone-check',
         color: 'var(--success-color, #43a047)',
       };
@@ -2760,14 +2772,14 @@ class Bticino100xCard extends HTMLElement {
     if (event.answered === false) {
       return {
         key: 'missed',
-        label: t(hass, 'call_missed'),
+        label: this._t(hass, 'call_missed'),
         icon: 'mdi:phone-missed',
         color: 'var(--error-color, #db4437)',
       };
     }
     return {
       key: 'open',
-      label: t(hass, 'call_open'),
+      label: this._t(hass, 'call_open'),
       icon: 'mdi:phone-incoming',
       color: 'var(--secondary-text-color)',
     };
@@ -2801,8 +2813,8 @@ class Bticino100xCard extends HTMLElement {
     const more = events.length > HISTORY_PREVIEW;
     nodes.showAll.style.display = more ? '' : 'none';
     nodes.showAllLabel.textContent = more
-      ? `${t(this._hass, 'show_all')} (${events.length})`
-      : t(this._hass, 'show_all');
+      ? `${this._t(this._hass, 'show_all')} (${events.length})`
+      : this._t(this._hass, 'show_all');
 
     if (signature !== this._listSignature) {
       this._renderCalls(nodes.calls, events.slice(0, HISTORY_PREVIEW));
@@ -2911,6 +2923,7 @@ const editorSchema = (hass, config) => [
     schema: [
       { name: 'show_badges', selector: { boolean: {} } },
       { name: 'show_controls', selector: { boolean: {} } },
+      { name: 'show_light', selector: { boolean: {} } },
       { name: 'show_history', selector: { boolean: {} } },
       { name: 'show_tabs', selector: { boolean: {} } },
       { name: 'auto_answer', selector: { boolean: {} } },

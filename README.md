@@ -159,6 +159,8 @@ the card working. Everything else is optional:
 | `name`, `icon` | from the device | Title and header icon |
 | `color` | `blue` | Accent while ringing or in a call |
 | `show_badges`, `show_controls`, `show_history` | `true` | Sections of the card |
+| `show_light` | `true` | The stair light button. `false` leaves it out, for an installation where nobody uses that light |
+| `labels` | - | Your own words for the card's: a map from a label key to the text to show, such as `last_call: Last ring` or `live: Video`. The keys are those of the card's `STRINGS`; a key you leave out keeps its translation |
 | `show_tabs` | `true` | One tab per entrance, shown only when the home has more than one |
 | `actions` | - | Extra buttons for anything the integration does not own: a list of `{ entity, name?, icon?, service? }`. When no lock opens your street door, this is where the integration's **Open calling entrance** button goes |
 | `hang_up_in_background` | `true` | On a phone or a tablet, hang up two seconds after another app or the lock screen covers Home Assistant. Turn it off for a wall tablet that has to keep the call |
