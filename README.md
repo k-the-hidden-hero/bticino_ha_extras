@@ -207,6 +207,13 @@ a latch, `toggle` for a light or a switch, `press` for a button - and `service` 
 snapshot takes the drawing's place at full width, because that is the moment it is worth reading.
 | `camera_entity`, `lock_entity`, `light_entity` | automatic | Override which entity each control uses |
 
+**Which door opens.** While an entrance rings, talks or shows its video, **Open** opens the door of that entrance,
+through the integration's **Open calling entrance** button (2.0.5 or newer). It also works for an
+inner door that rings but has no lock in Home Assistant. The rest of the time, and with an older
+integration, it opens the lock. With more than one lock each button carries the name of its door
+and always opens that one. Hide the **Open calling entrance** button in Home Assistant to have
+**Open** always use the lock.
+
 **The call.** **Live** opens a WebRTC call to the entrance panel in place of the drawing: video,
 the visitor's voice unmuted, and a microphone button to answer back. While the intercom is ringing
 that button becomes **Answer** and takes the lead, green next to the red **Reject**. **Call home**

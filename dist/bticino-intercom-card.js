@@ -3313,6 +3313,7 @@ function resolveEntities(hass, deviceId) {
     busy: null,
     event: null,
     callHome: null,
+    openEntrance: null,
     snapshot: null,
     lastCall: null,
     lastEvent: null,
@@ -3343,6 +3344,9 @@ function resolveEntities(hass, deviceId) {
         break;
       case "event":
         found.event = found.event || id;
+        break;
+      case "button":
+        found.openEntrance = found.openEntrance || id;
         break;
       case "binary_sensor":
         if (deviceClass === "sound") found.doorbells.push(id);
@@ -4176,6 +4180,7 @@ dialog[open]::backdrop { opacity: 1; }
 }
 `;
 var CALL_HOME_HOLD = 3e3;
+var DOOR_OPENED_HOLD = 5e3;
 var DEVICE_WIDTH = { panel: 140, device: 260 };
 var AUTO_ANSWER_PARAM = "answer";
 var lastAutoAnswerUrl = null;
@@ -4491,7 +4496,7 @@ var Bticino100xCard = class extends HTMLElement {
       const found = this._found;
       switch (name) {
         case "bt-lock":
-          this._openDoor(found.locks[0]);
+          this._openCallingDoor(found.locks[0]);
           break;
         case "bt-star":
           this._toggleLight(found.lights[0]);
@@ -4704,7 +4709,7 @@ var Bticino100xCard = class extends HTMLElement {
       node.classList.toggle("on", !!on);
       node.classList.toggle("off", available === false);
     };
-    const unlocked = found.locks.some((id) => LOCK_OPEN_STATES.includes(hass.states[id]?.state));
+    const unlocked = this._entranceOpened || found.locks.some((id) => LOCK_OPEN_STATES.includes(hass.states[id]?.state));
     mark(".bt-lock", unlocked, found.locks.length > 0);
     mark(
       ".bt-star",
@@ -4840,7 +4845,7 @@ var Bticino100xCard = class extends HTMLElement {
     found.locks.slice(0, 3).forEach((id) => {
       const stateObj = hass.states[id];
       const name = found.locks.length > 1 ? entityOwnName(hass, id) || id : t(hass, "open_door");
-      const isOpen = LOCK_OPEN_STATES.includes(stateObj?.state);
+      const isOpen = this._entranceOpened === id || LOCK_OPEN_STATES.includes(stateObj?.state);
       const waiting = this._pendingLock === id && !isOpen;
       buttons.push({
         key: `lock-${id}`,
@@ -4848,7 +4853,7 @@ var Bticino100xCard = class extends HTMLElement {
         text: isOpen ? t(hass, "door_open") : waiting ? t(hass, "opening") : name,
         variant: isOpen ? "success" : waiting || status.ringing ? "tonal" : "",
         disabled: !hasValue(stateObj),
-        action: () => this._openDoor(id)
+        action: () => this._openCallingDoor(id)
       });
     });
     if (found.lights.length) {
@@ -5223,21 +5228,64 @@ var Bticino100xCard = class extends HTMLElement {
   async _call(domain, service, data) {
     try {
       await this._hass.callService(domain, service, data);
+      return true;
     } catch (err) {
       fireEvent(this, "hass-notification", { message: err?.message ?? String(err) });
+      return false;
     }
+  }
+  /**
+   * The button that opens the entrance that calls, when "Open" should use it.
+   *
+   * A lock always opens its own door, and the entrance that calls may have
+   * none: an inner door the cloud does not list rings like the gate, and its
+   * visitor would see the gate open. The integration makes its button
+   * available only while exactly one entrance rings or talks. With more than
+   * one lock on the card each button names its door, and opens that one.
+   */
+  _entranceButton(lockId) {
+    const { locks, openEntrance } = this._found;
+    if (!openEntrance || locks.length !== 1) return null;
+    const { entities } = this._hass;
+    const lock = entities?.[lockId];
+    if (lock?.platform !== DOMAIN2 || lock.device_id !== entities[openEntrance]?.device_id) return null;
+    const state = this._hass.states[openEntrance]?.state;
+    return state && state !== "unavailable" ? openEntrance : null;
+  }
+  async _openCallingDoor(lockId) {
+    const button = this._entranceButton(lockId);
+    if (!button) {
+      this._openDoor(lockId);
+      return;
+    }
+    this._waitForDoor(lockId);
+    const opened = await this._call("button", "press", { entity_id: button });
+    this._clearPendingLock();
+    if (opened) {
+      this._entranceOpened = lockId;
+      clearTimeout(this._entranceOpenedTimer);
+      this._entranceOpenedTimer = setTimeout(() => {
+        this._entranceOpened = null;
+        if (this._root) this._sync();
+      }, DOOR_OPENED_HOLD);
+    }
+    if (this._root) this._sync();
   }
   _openDoor(entityId) {
     if (!entityId) return;
     const stateObj = this._hass.states[entityId];
     const supportsOpen = (stateObj?.attributes.supported_features || 0) & 1;
+    this._waitForDoor(entityId);
+    this._call("lock", supportsOpen ? "open" : "unlock", { entity_id: entityId });
+  }
+  /** Show it as under way at once, and give up on that if no state follows. */
+  _waitForDoor(entityId) {
     this._pendingLock = entityId;
     clearTimeout(this._pendingLockTimer);
     this._pendingLockTimer = setTimeout(() => {
       this._clearPendingLock();
       if (this._root) this._sync();
     }, 5e3);
-    this._call("lock", supportsOpen ? "open" : "unlock", { entity_id: entityId });
     this._sync();
   }
   _clearPendingLock() {
