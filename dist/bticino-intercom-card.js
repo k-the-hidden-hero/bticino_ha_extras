@@ -4283,6 +4283,9 @@ var Bticino100xCard = class extends HTMLElement {
       clearInterval(this._tick);
       this._tick = null;
     }
+    clearTimeout(this._entranceOpenedTimer);
+    this._entranceOpenedTimer = null;
+    this._entranceOpened = null;
     this._stopSession();
     this._stream = null;
   }
@@ -4709,7 +4712,7 @@ var Bticino100xCard = class extends HTMLElement {
       node.classList.toggle("on", !!on);
       node.classList.toggle("off", available === false);
     };
-    const unlocked = this._entranceOpened || found.locks.some((id) => LOCK_OPEN_STATES.includes(hass.states[id]?.state));
+    const unlocked = found.locks.includes(this._entranceOpened) || found.locks.some((id) => LOCK_OPEN_STATES.includes(hass.states[id]?.state));
     mark(".bt-lock", unlocked, found.locks.length > 0);
     mark(
       ".bt-star",
@@ -4852,7 +4855,7 @@ var Bticino100xCard = class extends HTMLElement {
         icon: isOpen ? "mdi:lock-open-variant" : waiting ? "mdi:dots-horizontal" : "mdi:door-open",
         text: isOpen ? t(hass, "door_open") : waiting ? t(hass, "opening") : name,
         variant: isOpen ? "success" : waiting || status.ringing ? "tonal" : "",
-        disabled: !hasValue(stateObj),
+        disabled: !this._entranceButton(id) && !hasValue(stateObj),
         action: () => this._openCallingDoor(id)
       });
     });
@@ -5245,10 +5248,12 @@ var Bticino100xCard = class extends HTMLElement {
    */
   _entranceButton(lockId) {
     const { locks, openEntrance } = this._found;
-    if (!openEntrance || locks.length !== 1) return null;
+    if (!openEntrance || locks.length !== 1 || this._config.lock_entity) return null;
     const { entities } = this._hass;
     const lock = entities?.[lockId];
-    if (lock?.platform !== DOMAIN2 || lock.device_id !== entities[openEntrance]?.device_id) return null;
+    if (lock?.platform !== DOMAIN2 || !lock.device_id || lock.device_id !== entities[openEntrance]?.device_id) {
+      return null;
+    }
     const state = this._hass.states[openEntrance]?.state;
     return state && state !== "unavailable" ? openEntrance : null;
   }
@@ -5261,6 +5266,7 @@ var Bticino100xCard = class extends HTMLElement {
     this._waitForDoor(lockId);
     const opened = await this._call("button", "press", { entity_id: button });
     this._clearPendingLock();
+    if (this._detached) return;
     if (opened) {
       this._entranceOpened = lockId;
       clearTimeout(this._entranceOpenedTimer);

@@ -534,6 +534,18 @@ test('a door that is chosen by name stays that door', (t) => {
       'lock.helper',
       'a lock that another integration put on the same device',
     ],
+    [
+      { lock_entity: 'lock.garage' },
+      { entities: { 'lock.garage': second }, states: state('lock.garage') },
+      'lock.garage',
+      'one lock picked by hand on an intercom with two locks (text)',
+    ],
+    [
+      { lock_entity: ['lock.garage'] },
+      { entities: { 'lock.garage': second }, states: state('lock.garage') },
+      'lock.garage',
+      'one lock picked by hand on an intercom with two locks (list)',
+    ],
   ]) {
     const card = makeCard();
     t.after(() => card.remove());
@@ -565,4 +577,31 @@ test('Open says whether the calling entrance opened', async (t) => {
     t.mock.timers.tick(5000);
     assert.equal(button.classList.contains('success'), false);
   }
+});
+
+test('Open still opens the calling entrance when the lock module is unavailable', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  const hass = hassWithDoors('on', 'unknown', {
+    states: {
+      'lock.gate': { entity_id: 'lock.gate', state: 'unavailable', attributes: { friendly_name: 'Gate lock' } },
+    },
+  });
+  card.hass = hass;
+  const button = card._buttonNodes['lock-lock.gate'].node;
+  assert.equal(button.disabled, false);
+  button.click();
+  assert.deepEqual(hass.calls, [ENTRANCE_CALL]);
+});
+
+test('Open does not press a calling-entrance button when neither entity carries a device_id', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  card.setConfig({ type: 'custom:bticino-100x-card' });
+  const hass = hassWithDoors('on', 'unknown');
+  hass.entities['lock.gate'] = { entity_id: 'lock.gate', platform: 'bticino_intercom' };
+  hass.entities['button.open_entrance'] = { entity_id: 'button.open_entrance', platform: 'bticino_intercom' };
+  card.hass = hass;
+  card._buttonNodes['lock-lock.gate'].node.click();
+  assert.deepEqual(hass.calls, [LOCK_CALL]);
 });
