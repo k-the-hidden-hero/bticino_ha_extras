@@ -1910,6 +1910,11 @@ class Bticino100xCard extends HTMLElement {
     const nodes = this._root;
     const config = this._config;
     const status = this._status();
+    // a failed view at rest must not block Answer and Reject when a ring arrives
+    if (status.atTheDoor && this._session?.state === CALL_STATE.ERROR) {
+      this._stopStream();
+      return;
+    }
     // the call that was answered here is over: the next ring is a new one
     if (!status.atTheDoor) this._answeredRing = null;
     else if (!status.ringing) this._answeredRing = status.ring;
@@ -2445,7 +2450,17 @@ class Bticino100xCard extends HTMLElement {
       wantsVideo: mode === 'video',
       hangUpInBackground: this._config.hang_up_in_background,
       onState: () => {
-        if (this._session === session && this._root) this._syncStream();
+        if (this._session !== session) return;
+        // while somebody is still at the door, drop the failed attempt so Answer and Reject come back
+        if (session.state === CALL_STATE.ERROR && this._status().atTheDoor) {
+          const message = session.error
+            ? `${t(this._hass, 'call_failed')} - ${session.error}`
+            : t(this._hass, 'call_failed');
+          fireEvent(this, 'hass-notification', { message });
+          this._stopStream();
+          return;
+        }
+        if (this._root) this._syncStream();
       },
       canReconnect: () => {
         const status = this._status();

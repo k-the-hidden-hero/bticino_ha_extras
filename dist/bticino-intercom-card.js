@@ -1777,6 +1777,7 @@ var BticinoIntercomCard = class extends HTMLElement {
   _hangUp() {
     this._ignoreCurrentRing();
     this._answeredRingSessionId = null;
+    this._answeringRing = null;
     this._wantPlay = false;
     this._playing = false;
     this._clearRingState();
@@ -1874,11 +1875,21 @@ var BticinoIntercomCard = class extends HTMLElement {
       this._updateMicUI();
     }
     if (call.state === CALL_STATE.LIVE) {
+      this._answeringRing = null;
       this._setState(STATE.LIVE);
       if (!this._ringData) this._fadeRingSnapshot();
     } else if (call.state === CALL_STATE.RECONNECTING) {
       this._setState(STATE.RECONNECTING);
     } else if (call.state === CALL_STATE.ERROR) {
+      const answering = this._answeringRing;
+      if (this._ringStillActive(answering)) {
+        if (answering.sensor_id) this._ignoredRings.delete(answering.sensor_id);
+        this._notify(call.error || "Connection failed");
+        this._hangUp();
+        if (answering.sensor_id) this._syncRingingCall();
+        else this._showRingOverlay(answering, false);
+        return;
+      }
       this._showError(call.error || "Connection failed");
     }
   }
@@ -2124,6 +2135,17 @@ var BticinoIntercomCard = class extends HTMLElement {
   _sameRing(a, b) {
     return a && b && a.sensor_id === b.sensor_id && a.started === b.started && (!a.session_id || !b.session_id || a.session_id === b.session_id);
   }
+  _ringStillActive(ring) {
+    if (!ring) return false;
+    if (!ring.sensor_id) return !!ring.session_id && ring.session_id === this._ringSessionId;
+    const state = this._hass?.states?.[ring.sensor_id];
+    if (state?.state !== "on") return false;
+    return this._sameRing(ring, {
+      sensor_id: state.entity_id,
+      started: state.last_changed,
+      ...state.attributes.ringing
+    });
+  }
   _syncRingingCall() {
     if (!this.isConnected || !this.shadowRoot?.querySelector("ha-card")) return;
     const calls = this._ringingSensors().filter(({ state }) => state.state === "on").map(({ state, camera, name }) => ({
@@ -2251,6 +2273,7 @@ var BticinoIntercomCard = class extends HTMLElement {
       this._render();
     }
     this._answeredRingSessionId = data.session_id;
+    this._answeringRing = data;
     this.shadowRoot?.querySelector("ha-card")?.classList.remove("ringing");
     this._stopRingtone();
     this._restoreActionBar();
@@ -4607,6 +4630,10 @@ var Bticino100xCard = class extends HTMLElement {
     const nodes = this._root;
     const config = this._config;
     const status = this._status();
+    if (status.atTheDoor && this._session?.state === CALL_STATE.ERROR) {
+      this._stopStream();
+      return;
+    }
     if (!status.atTheDoor) this._answeredRing = null;
     else if (!status.ringing) this._answeredRing = status.ring;
     const classes = ["card"];
@@ -5052,7 +5079,14 @@ var Bticino100xCard = class extends HTMLElement {
       wantsVideo: mode === "video",
       hangUpInBackground: this._config.hang_up_in_background,
       onState: () => {
-        if (this._session === session && this._root) this._syncStream();
+        if (this._session !== session) return;
+        if (session.state === CALL_STATE.ERROR && this._status().atTheDoor) {
+          const message = session.error ? `${t(this._hass, "call_failed")} - ${session.error}` : t(this._hass, "call_failed");
+          fireEvent(this, "hass-notification", { message });
+          this._stopStream();
+          return;
+        }
+        if (this._root) this._syncStream();
       },
       canReconnect: () => {
         const status = this._status();
