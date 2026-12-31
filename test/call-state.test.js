@@ -534,6 +534,18 @@ test('a door that is chosen by name stays that door', (t) => {
       'lock.helper',
       'a lock that another integration put on the same device',
     ],
+    [
+      { lock_entity: 'lock.garage' },
+      { entities: { 'lock.garage': second }, states: state('lock.garage') },
+      'lock.garage',
+      'one lock picked by hand on an intercom with two locks (text)',
+    ],
+    [
+      { lock_entity: ['lock.garage'] },
+      { entities: { 'lock.garage': second }, states: state('lock.garage') },
+      'lock.garage',
+      'one lock picked by hand on an intercom with two locks (list)',
+    ],
   ]) {
     const card = makeCard();
     t.after(() => card.remove());
@@ -565,4 +577,117 @@ test('Open says whether the calling entrance opened', async (t) => {
     t.mock.timers.tick(5000);
     assert.equal(button.classList.contains('success'), false);
   }
+});
+
+test('Open still opens the calling entrance when the lock module is unavailable', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  const hass = hassWithDoors('on', 'unknown', {
+    states: {
+      'lock.gate': { entity_id: 'lock.gate', state: 'unavailable', attributes: { friendly_name: 'Gate lock' } },
+    },
+  });
+  card.hass = hass;
+  const button = card._buttonNodes['lock-lock.gate'].node;
+  assert.equal(button.disabled, false);
+  button.click();
+  assert.deepEqual(hass.calls, [ENTRANCE_CALL]);
+});
+
+test('Open does not press a calling-entrance button when neither entity carries a device_id', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  card.setConfig({ type: 'custom:bticino-100x-card' });
+  const hass = hassWithDoors('on', 'unknown');
+  hass.entities['lock.gate'] = { entity_id: 'lock.gate', platform: 'bticino_intercom' };
+  hass.entities['button.open_entrance'] = { entity_id: 'button.open_entrance', platform: 'bticino_intercom' };
+  card.hass = hass;
+  card._buttonNodes['lock-lock.gate'].node.click();
+  assert.deepEqual(hass.calls, [LOCK_CALL]);
+});
+
+test('a failed answer while the bell still rings brings Answer and Reject back', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  delete card._startStream;
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  const notices = [];
+  card.addEventListener('hass-notification', (event) => notices.push(event.detail.message));
+
+  card.hass = hassWith('on');
+  assert.equal(card.dataset.call, 'ringing');
+  assert.equal(card._buttonNodes.live.node.title, 'Answer');
+  assert.equal(card._buttonNodes.reject.node.title, 'Reject');
+
+  card._buttonNodes.live.node.click();
+  assert.equal(card.dataset.call, 'talking');
+  assert.equal(card._buttonNodes.live.node.title, 'Hang up');
+  assert.equal(card._buttonNodes.reject, undefined);
+
+  card._session._fail('Cannot map bundled ICE to separate transports');
+  assert.deepEqual(notices, ['Call failed - Cannot map bundled ICE to separate transports']);
+  assert.equal(card._stream, null);
+  assert.equal(card._root.stream.hidden, true);
+  assert.equal(card.dataset.call, 'ringing');
+  assert.equal(card._buttonNodes.live.node.title, 'Answer');
+  assert.equal(card._buttonNodes.reject.node.title, 'Reject');
+
+  // A later state update while the same ring goes on keeps Answer and Reject up,
+  // and once the ring ends the card goes straight to idle because the stream is gone.
+  card.hass = hassWith('on');
+  assert.equal(card.dataset.call, 'ringing');
+  assert.equal(card._buttonNodes.live.node.title, 'Answer');
+  assert.equal(card._buttonNodes.reject.node.title, 'Reject');
+
+  card.hass = hassWith('off');
+  assert.equal(card.dataset.call, 'idle');
+  assert.equal(card._buttonNodes.live.node.title, 'Live');
+});
+
+test('a failed live view at rest keeps its error overlay and Hang up, and clears if a ring arrives', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  delete card._startStream;
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  const notices = [];
+  card.addEventListener('hass-notification', (event) => notices.push(event.detail.message));
+
+  card.hass = hassWith('off');
+  card._buttonNodes.live.node.click();
+  assert.equal(card.dataset.call, 'talking');
+  assert.equal(card._buttonNodes.live.node.title, 'Hang up');
+
+  card._session._fail('Max number of peers reached');
+  assert.deepEqual(notices, []);
+  assert.equal(card._root.stream.hidden, false);
+  assert.equal(card._root.overlay.hidden, false);
+  assert.equal(card._root.overlayText.textContent, 'Call failed - Max number of peers reached');
+  assert.equal(card._buttonNodes.live.node.title, 'Hang up');
+
+  // If a ring arrives while the old error overlay is still up, the ring takes over.
+  card.hass = hassWith('on');
+  assert.equal(card._root.stream.hidden, true);
+  assert.equal(card.dataset.call, 'ringing');
+  assert.equal(card._buttonNodes.live.node.title, 'Answer');
+  assert.equal(card._buttonNodes.reject.node.title, 'Reject');
+});
+
+test('if the ring ends right before an answer error arrives, the card keeps the error overlay', (t) => {
+  const card = makeCard();
+  t.after(() => card.remove());
+  delete card._startStream;
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  const notices = [];
+  card.addEventListener('hass-notification', (event) => notices.push(event.detail.message));
+
+  card.hass = hassWith('on');
+  card._buttonNodes.live.node.click();
+  card.hass = hassWith('off');
+  card._session._fail('Cannot map bundled ICE to separate transports');
+
+  assert.deepEqual(notices, []);
+  assert.equal(card._root.stream.hidden, false);
+  assert.equal(card._root.overlay.hidden, false);
+  assert.equal(card._root.overlayText.textContent, 'Call failed - Cannot map bundled ICE to separate transports');
+  assert.equal(card._buttonNodes.live.node.title, 'Hang up');
 });

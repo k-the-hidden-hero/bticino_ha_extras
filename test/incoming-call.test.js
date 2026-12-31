@@ -824,3 +824,42 @@ test('the card can be told to keep a call when the phone shows another app', (t)
     assert.equal(card._session.hangUpInBackground, expected);
   }
 });
+
+test('a failed answer while the bell still rings brings Answer and Reject back on the intercom card', (t) => {
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  const hass = makeHass();
+  ring(hass);
+  const card = makeCard(hass);
+  const notices = [];
+  card.addEventListener('hass-notification', (event) => notices.push(event.detail.message));
+
+  card.shadowRoot.getElementById('ring-answer').click();
+  assert.equal(incoming(card), false);
+  assert.equal(card.shadowRoot.getElementById('ring-reject'), null);
+
+  card._session._fail('Cannot map bundled ICE to separate transports');
+  assert.deepEqual(notices, ['Cannot map bundled ICE to separate transports']);
+  assert.equal(card._playing, false);
+  assert.equal(card.shadowRoot.getElementById('error-overlay').classList.contains('visible'), false);
+  assert.ok(incoming(card));
+  assert.ok(card.shadowRoot.getElementById('ring-answer'));
+  assert.ok(card.shadowRoot.getElementById('ring-reject'));
+
+  // Once the ring ends, the card returns cleanly to idle.
+  quiet(hass);
+  card.hass = { ...hass };
+  assert.equal(incoming(card), false);
+});
+
+test('a failed live view at rest keeps the error overlay on the intercom card', (t) => {
+  t.mock.method(BticinoCallSession.prototype, 'start', () => {});
+  const hass = makeHass();
+  const card = makeCard(hass);
+  const notices = [];
+  card.addEventListener('hass-notification', (event) => notices.push(event.detail.message));
+
+  card._startCall();
+  card._session._fail('Max number of peers reached');
+  assert.deepEqual(notices, []);
+  assert.equal(card.shadowRoot.getElementById('error-overlay').classList.contains('visible'), true);
+});

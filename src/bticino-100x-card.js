@@ -1533,6 +1533,9 @@ class Bticino100xCard extends HTMLElement {
       clearInterval(this._tick);
       this._tick = null;
     }
+    clearTimeout(this._entranceOpenedTimer);
+    this._entranceOpenedTimer = null;
+    this._entranceOpened = null;
     // a WebRTC session must not outlive the card on screen
     this._stopSession();
     this._stream = null;
@@ -1907,6 +1910,11 @@ class Bticino100xCard extends HTMLElement {
     const nodes = this._root;
     const config = this._config;
     const status = this._status();
+    // a failed view at rest must not block Answer and Reject when a ring arrives
+    if (status.atTheDoor && this._session?.state === CALL_STATE.ERROR) {
+      this._stopStream();
+      return;
+    }
     // the call that was answered here is over: the next ring is a new one
     if (!status.atTheDoor) this._answeredRing = null;
     else if (!status.ringing) this._answeredRing = status.ring;
@@ -2057,7 +2065,8 @@ class Bticino100xCard extends HTMLElement {
       node.classList.toggle('off', available === false);
     };
     const unlocked =
-      this._entranceOpened || found.locks.some((id) => LOCK_OPEN_STATES.includes(hass.states[id]?.state));
+      found.locks.includes(this._entranceOpened) ||
+      found.locks.some((id) => LOCK_OPEN_STATES.includes(hass.states[id]?.state));
     mark('.bt-lock', unlocked, found.locks.length > 0);
     mark(
       '.bt-star',
@@ -2214,7 +2223,7 @@ class Bticino100xCard extends HTMLElement {
         icon: isOpen ? 'mdi:lock-open-variant' : waiting ? 'mdi:dots-horizontal' : 'mdi:door-open',
         text: isOpen ? t(hass, 'door_open') : waiting ? t(hass, 'opening') : name,
         variant: isOpen ? 'success' : waiting || status.ringing ? 'tonal' : '',
-        disabled: !hasValue(stateObj),
+        disabled: !this._entranceButton(id) && !hasValue(stateObj),
         action: () => this._openCallingDoor(id),
       });
     });
@@ -2441,7 +2450,17 @@ class Bticino100xCard extends HTMLElement {
       wantsVideo: mode === 'video',
       hangUpInBackground: this._config.hang_up_in_background,
       onState: () => {
-        if (this._session === session && this._root) this._syncStream();
+        if (this._session !== session) return;
+        // while somebody is still at the door, drop the failed attempt so Answer and Reject come back
+        if (session.state === CALL_STATE.ERROR && this._status().atTheDoor) {
+          const message = session.error
+            ? `${t(this._hass, 'call_failed')} - ${session.error}`
+            : t(this._hass, 'call_failed');
+          fireEvent(this, 'hass-notification', { message });
+          this._stopStream();
+          return;
+        }
+        if (this._root) this._syncStream();
       },
       canReconnect: () => {
         const status = this._status();
@@ -2672,11 +2691,13 @@ class Bticino100xCard extends HTMLElement {
    */
   _entranceButton(lockId) {
     const { locks, openEntrance } = this._found;
-    if (!openEntrance || locks.length !== 1) return null;
-    // a lock set by hand may be of another intercom, or of another integration
+    // a lock set by hand stays that lock, even if it is one of this intercom's own locks
+    if (!openEntrance || locks.length !== 1 || this._config.lock_entity) return null;
     const { entities } = this._hass;
     const lock = entities?.[lockId];
-    if (lock?.platform !== DOMAIN || lock.device_id !== entities[openEntrance]?.device_id) return null;
+    if (lock?.platform !== DOMAIN || !lock.device_id || lock.device_id !== entities[openEntrance]?.device_id) {
+      return null;
+    }
     const state = this._hass.states[openEntrance]?.state;
     return state && state !== 'unavailable' ? openEntrance : null;
   }
@@ -2690,6 +2711,7 @@ class Bticino100xCard extends HTMLElement {
     this._waitForDoor(lockId);
     const opened = await this._call('button', 'press', { entity_id: button });
     this._clearPendingLock();
+    if (this._detached) return;
     if (opened) {
       // no entity tells that this door is open: the receipt lasts as long as a lock's
       this._entranceOpened = lockId;

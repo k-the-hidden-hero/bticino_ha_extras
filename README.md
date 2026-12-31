@@ -149,7 +149,8 @@ device_id: 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d
 ```
 
 Entities are found from the device by domain and device class, so renaming them in the UI keeps
-the card working. Everything else is optional:
+the card working. Hiding an entity in Home Assistant (the **Visible** switch in its settings)
+removes it from the card, for example the stair light when nobody uses it. Everything else is optional:
 
 | Option | Default | Description |
 |---|---|---|
@@ -211,8 +212,8 @@ snapshot takes the drawing's place at full width, because that is the moment it 
 through the integration's **Open calling entrance** button (2.0.5 or newer). It also works for an
 inner door that rings but has no lock in Home Assistant. The rest of the time, and with an older
 integration, it opens the lock. With more than one lock each button carries the name of its door
-and always opens that one. Hide the **Open calling entrance** button in Home Assistant to have
-**Open** always use the lock.
+and always opens that one. With `lock_entity` set, **Open** always opens that lock. Hide the
+**Open calling entrance** button in Home Assistant to have **Open** always use the lock.
 
 **The call.** **Live** opens a WebRTC call to the entrance panel in place of the drawing: video,
 the visitor's voice unmuted, and a microphone button to answer back. While the intercom is ringing
